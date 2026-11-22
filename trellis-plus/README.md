@@ -14,13 +14,13 @@ v2 相对 v1.1 做减法：删掉 alignment 门禁、三个 reviewer、REQ/DES/I
 node trellis-plus.mjs install <project> -u <name>   # 一条命令：固定版本 Trellis 0.6.17 init + apply --all + doctor
 node trellis-plus.mjs update  <project>             # 升级已装项目（spec/ tasks/ workspace/ config.yaml 等逐字节保留）
 node trellis-plus.mjs apply  <project> --all      # 硬门禁 + plugin 补丁 + agent 补丁 + git hook + AGENTS.md 编码规范（--no-coding-rules 关闭）
-node trellis-plus.mjs status [<project>] [--all] [--json]   # 查看激活任务的流程进度（读 task.json meta.plus_flow）
+node trellis-plus.mjs status [<project>] [--all] [--json]   # 查看激活任务的流程进度（读 task.json meta.plus_progress）
 node trellis-plus.mjs apply  <project> --dry-run  # 先看会改什么
 node trellis-plus.mjs doctor <project> [--fix]    # 每次 `trellis update` 之后跑一次
 node trellis-plus.mjs revert <project> [--purge]
 ```
 
-`<project>` 是含 `.trellis/` 与 `.opencode/` 的目录，工具本身放哪都行。`apply` 幂等；升级自 v1.1 时会清理 v1.1 装过而 v2 不再提供的文件（本地改过的保留并告警）。`/grill-me` 是**可选**的澄清助手（你自己装；没装就跳过，安装时不再检查）。`apply` 会把版本号（现为 `3.1.0`）写入 `plus.config.json` 的 `version`（只改这一个键），`doctor` 会核对。
+`<project>` 是含 `.trellis/` 与 `.opencode/` 的目录，工具本身放哪都行。`apply` 幂等；升级自 v1.1 时会清理 v1.1 装过而当前版本不再提供的文件（本地改过的保留并告警）。`/grill-me` 是**可选**的澄清助手（你自己装；没装就跳过，安装时不再检查）。`apply` 会把 `package.json` 中的版本号写入 `plus.config.json` 的 `version`（只改这一个键），`doctor` 会核对。
 
 ## 新流程
 
@@ -54,6 +54,8 @@ Phase 3  gate pre-commit → 提交（git hook 再查一遍已暂存文件）
 | `align <task>` | prd.md：`对齐状态：已对齐`、待确认问题清零、决策记录非空（M/L）、每条需求有 `R<n>` |
 | `anchors <task>` | 核对 design/implement/code-map 里的 `文件:行#符号` 锚点 |
 | `lint-plan <task>` | 体积上限、占位符、锚点、章节、需求→模块/覆盖矩阵、影响分析（≥5 处引用须标高风险）、测试矩阵（每个被改 Service/Controller 要有 正常/边界/异常） |
+| `flow <task> [bugfix\|feature] [--from]` | 查看/设置流程；缺陷修复走 `bugfix` 流程（无 S/M/L 分级、无 prd.md、不跑 align） |
+| `bug-plan <task>` / `bug-verify [--base] [--staged]` | bugfix 流程：开始前检查 `bugfix.md` / 范围锁、回归测试、风险信号（后者并入 `test`、`pre-commit`） |
 | `design-review <task>` | L 级：报告头 `阻塞：N` 与表格一致；每个阻塞在 `design-review-resolution.md` 有 采纳/驳回（驳回要证据） |
 | `gates` | 列出每个门禁的开关（profile / `gates.*`）、当前生效值和检查内容（0 token） |
 | `matrix` / `usage` / `status` | 覆盖矩阵、按阶段记 token、状态与下一步（均不耗 token） |
@@ -73,9 +75,10 @@ Phase 3  gate pre-commit → 提交（git hook 再查一遍已暂存文件）
 | `lintPlan` | 1.6 后、`task.py start` | design/implement 真实性（锚点、章节、R 覆盖、影响分析、测试矩阵）、体积、M 级限制 | error | error | warn |
 | `designReview` | 1.7 后、`task.py start`（L） | 评审报告头与表格一致、每个阻塞有回应 | error | warn | off |
 | `manifests` | `task.py start` | implement/check.jsonl 有真实 spec 条目 | error | off | off |
-| `test` | 2.4、pre-commit、hook | 每个被改 Service/Controller 有同模块、本次改过的 JUnit5 单测；S/M 级限制 | error | error | error |
+| `test` | 2.4、pre-commit、hook | 每个被改 Service/Controller 有同模块、本次改过的 JUnit5 单测；S/M 建议提示 | error | error | error |
 | `ocr` | 2.5、pre-commit、hook | OCR 报告存在、未过期、每条 finding 已分诊 | error | error | warn |
-| `hook` | `git commit` | 整个 git pre-commit hook（standard / light 默认只提示、不拦提交） | error | warn | warn |
+| `bugfix` | `task.py start`、2.4、pre-commit、hook | `bugfix` 流程：`bug-plan`（文档/锚点/修复方案/前置规模高风险）与 `bug-verify`（范围锁/回归测试与先红证据/风险信号） | error | error | warn |
+| `hook` | `git commit` | 整个 git pre-commit hook（`standard` 档默认阻断，`light` 档提示不阻断） | error | error | warn |
 
 始终开启、不可关：`task.py start` 前必须已定级；退出码约定；`TRELLIS_PLUS_SKIP_GATE=1` 是唯一的整体绕过。
 
@@ -83,11 +86,11 @@ Phase 3  gate pre-commit → 提交（git hook 再查一遍已暂存文件）
 
 ## 配置 `.trellis/plus/plus.config.json`（项目所有，apply 不会覆盖）
 
-只写要覆盖的键。关键项：`limits`（prd 10 KB / design M 12 KB、L 30 KB / implement 20 KB / 三者合计 60 KB）、`tiers.maxClassesM`、`testGate.methodLevel`（`warn` | `error` | `off`）、`testGate.runCommand` / `runCommandRoot`、`ocr.mode`（`auto` 先 `ocr llm test`，失败转委托模式 | `cli` 仅 ocr | `delegate` 不调 ocr）、`ocr.maxRerun`、`ocr.blockingSeverities`、`hook.runTests`、`profile`、`gates`。v1.x 的键（`alignment`、`planning.idMode`、`ocr.minVersion` 等）被忽略，`doctor` 会提示。
+只写要覆盖的键。关键项：`limits`（prd 10 KB / design M 12 KB、L 30 KB / implement 20 KB / 三者合计 60 KB）、`tiers.maxClassesM`、`bugfix.*`（`scopeLock`: `confirm` | `error` | `off`、`warnFiles`、`warnLines`）、`testGate.methodLevel`（`warn` | `error` | `off`）、`testGate.runCommand` / `runCommandRoot`、`ocr.mode`（`auto` 先 `ocr llm test`，失败转委托模式 | `cli` 仅 ocr | `delegate` 不调 ocr）、`ocr.maxRerun`、`ocr.blockingSeverities`、`hook.runTests`、`profile`、`gates`。v1.x 的键（`alignment`、`planning.idMode`、`ocr.minVersion` 等）被忽略，`doctor` 会提示。
 
 ## 落地的文件
 
-`.trellis/plus/{gate.mjs,plus.config.json,templates/}`、`.trellis/spec/guides/{plus-testing-guide.md,plus-doc-samples/}`、`.opencode/agents/plus-design-reviewer.md`、`.opencode/skills/{plus-draft,plus-test-gate,plus-ocr-review}/`、`.opencode/commands/plus-grill-design.md`；补丁：`workflow.md`（块级）、`task.py`（硬门禁）、`trellis-context.js`、两个 agent 文件、`.git/hooks/pre-commit`。
+`.trellis/plus/{gate.mjs,plus.config.json,templates/}`、`.trellis/spec/guides/{plus-testing-guide.md,plus-doc-samples/}`、`.opencode/agents/plus-design-reviewer.md`、`.opencode/skills/{plus-draft,plus-test-gate,plus-ocr-review,plus-bugfix}/`、`.opencode/commands/plus-grill-design.md`；补丁：`workflow.md`（块级）、`task.py`（硬门禁）、`trellis-context.js`、两个 agent 文件（含 `trellis-implement` 对 `AGENTS.md` 编码规范的引导）、`AGENTS.md`（6 条英文编码规范）、`.git/hooks/pre-commit`。
 
 ## 已知限制 / 未验证（详见 [FINAL-DEV-PLAN.md](https://github.com/luke8050/trellis-plus/blob/main/trellis-plus/docs/FINAL-DEV-PLAN.md) §5）
 
@@ -96,18 +99,12 @@ Phase 3  gate pre-commit → 提交（git hook 再查一遍已暂存文件）
 - **CodeGraph 未验证**；`/grill-me` 可选，由人手动输入。
 - 方法级单测检查按方法名近似，Controller 只按文件检查。
 
-## v2.1 变更
+## 版本演进摘要
 
-- 版本号写入 `plus.config.json`（`version`）；`doctor` 核对。取值来自 `package.json`，不再在代码里硬编码；`package.json` 缺失或 `version` 非法时 `apply` / `doctor` 退出码 2 且不写任何文件。
-- 安装不再检查 `/grill-me`；流程里只“建议”使用，没装可跳过，决策记录可写 `无：原因`。
-- design.md「整体方案」只写本次方案（摘要 + 图），不再要求方案比较表；对应告警已删除。
-- 设计评审与 OCR：先列问题与修改方案，用户确认后才改（只改流程文案，不加门禁）。
-- OCR 过期判定以“报告与其分诊中较新者”为基准：修复 finding 并更新分诊即可通过，不再需要重跑或 `--force`；`--force` 需 `--reason` 并留审计记录，拒绝提示里不再推荐它。
-- 澄清阶段覆盖 `trellis-brainstorm`：不提前写 design/implement，prd 一次定稿，只通过 code-map / 定点 grep 读代码。
-- standard 档下 `manifests` 关闭、`hook` 只告警；流程不再要求手工 `pre-commit`。
-- 级别以人的选择为准：S/M 的规模限制（lint-plan、test、tier）全部改为告警；M 不做独立设计评审。
-- 各门禁通过/失败时写 `task.json` 的 `meta.plus_flow`；`trellis-plus status` 读取并显示进度。
-- 安装时在 `AGENTS.md` 末尾追加 6 条英文编码规范（`trellis-plus:begin:rules` 块）。
+- **v2.1 – v2.2**：版本号唯一来源 `package.json`、`plus.config.json` 仅写 `version`；`/grill-me` 可选；层级编号 `R1.1`、后缀路径查找、全栈父子任务、`design.md` 章节重排 0–11（删除单独的模块拆分节）；OCR 过期基准改为分诊、`--force` 须带 `--reason`。
+- **v3.0**：新增 `install`（固定 Trellis 0.6.17 `init` + `apply --all` + `doctor`，支持 `--trellis-pkg`、`--git-init`）与 `update`（快照校验并逐字节保留用户痕迹、`config.yaml.trellis-new`）。
+- **v3.1**：级别以人的选择为准（超出建议规模仅告警并记入 `meta.plus_tier_suggested` / `plus_tier_override`）、M 级不做独立设计评审、0-token 进度记录与 `trellis-plus status`、`AGENTS.md` 6 条英文编码规范（`--coding-rules` / `--no-coding-rules`）。
+- **v3.2**：新增正交 `bugfix` 流程（`meta.plus_flow="bugfix"`、`bugfix.md`、`bug-plan` / `bug-verify`、范围锁默认 `confirm`、子 agent 注入与先红后绿）；拆分进度记录至 `meta.plus_progress`（兼容旧 `meta.plus_flow` 对象）、`trellis-implement` 补丁引导读取根 `AGENTS.md` 编码规范、`standard` 档 `hook` 保持 `error` 阻断未测提交。
 
 ## 开发与交接
 

@@ -1,6 +1,6 @@
 ---
 name: plus-test-gate
-description: "Use in Trellis Phase 2 after trellis-check passes and before commit: verifies every modified Java Service/Controller has a real, changed JUnit5 unit test (Maven multi-module aware), runs those tests per module, and fixes gaps by dispatching trellis-implement. Also explains why tier S/M limits reject a task and what the git pre-commit hook checks."
+description: "Use in Trellis Phase 2 after trellis-check passes and before commit: verifies every modified Java Service/Controller has a real, changed JUnit5 unit test (Maven multi-module aware), runs those tests per module, and fixes gaps by dispatching trellis-implement. Also explains how tier S/M size hints warn without overriding the user's tier choice and what the git pre-commit hook checks."
 ---
 
 # Plus Test Gate (step 2.4)
@@ -20,7 +20,7 @@ Pure interfaces are skipped. Feature exemptions only via `implement.md` → 测�
 
 ## Tier limits
 
-- **S**: a task marked S that changes a Service/Controller fails here. Raise it: `gate tier <task> M|L`, `gate seed`, write design.md / implement.md.
+- **S**: suggested for tasks that do not change any Service/Controller. If you do change one, the gate only warns: the user's tier stands, do not change it yourself, and the unit-test rules above still apply.
 - **M**: suggested up to 3 changed Service/Controller classes in one module. Beyond that the gate only warns: the user's tier stands, do not change it yourself.
 
 ## When it fails

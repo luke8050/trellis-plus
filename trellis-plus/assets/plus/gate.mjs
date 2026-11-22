@@ -127,7 +127,7 @@ const GATES = {
 }
 const PROFILES = {
   strict: {},
-  standard: { designReview: "warn", manifests: "off", hook: "warn" },
+  standard: { designReview: "warn", manifests: "off" },
   light: { lintPlan: "warn", designReview: "off", manifests: "off", ocr: "warn", bugfix: "warn", hook: "warn" },
 }
 const GATE_MODES = ["error", "warn", "off"]
@@ -489,55 +489,96 @@ function suggestTier(sc, cfg) {
   return sc.length > cfg.tiers.maxClassesM || mods.size > 1 ? "L" : sc.length > 0 ? "M" : "S"
 }
 
-// ── flow record: task.json meta.plus_flow = { tier, steps: [{ id, name, state: done|todo, at? }], current } ──
+// ── progress record: task.json meta.plus_progress = { flow, tier, steps: [{ id, name, state: done|todo, at? }], current } ──
 // Written by the gates themselves when they pass or fail (0 tokens, nothing self-reported by the AI); `trellis-plus status` only reads it.
+// (Previously stored in meta.plus_flow; readProgress still reads legacy object values and migrates them to meta.plus_progress on write.)
 const FLOW_STEPS = { "1.0": "定级", "1.2": "代码勘探", "1.1": "澄清与对齐", "1.6": "计划文档", "1.7": "设计评审", "1.4": "启动任务", "2.1": "实现与检查", "2.4": "单测门禁", "2.5": "OCR 评审", "3.4": "提交" }
 const FLOW_BY_TIER = {
   S: ["1.0", "1.1", "1.4", "2.1", "2.4", "2.5", "3.4"],
   M: ["1.0", "1.1", "1.6", "1.4", "2.1", "2.4", "2.5", "3.4"],
   L: ["1.0", "1.2", "1.1", "1.6", "1.7", "1.4", "2.1", "2.4", "2.5", "3.4"],
 }
-const withCurrent = (f) => ({ tier: f.tier, steps: f.steps, current: f.steps.find((x) => x.state !== "done")?.id ?? null })
+const FLOW_BUGFIX = [
+  ["1.0", "bugfix 建单"],
+  ["1.6", "缺陷分析 (bug-plan)"],
+  ["1.4", "启动任务"],
+  ["2.1", "先红后绿修复"],
+  ["2.4", "单测与范围校验"],
+  ["2.5", "OCR 评审"],
+  ["3.4", "提交"],
+]
+const isProgressObj = (v) => !!(v && typeof v === "object" && Array.isArray(v.steps))
+const readProgress = (meta) => (isProgressObj(meta?.plus_progress) ? meta.plus_progress : isProgressObj(meta?.plus_flow) ? meta.plus_flow : null)
+const withCurrent = (f) => ({ ...(f.flow ? { flow: f.flow } : {}), tier: f.tier ?? null, steps: f.steps, current: f.steps.find((x) => x.state !== "done")?.id ?? null })
 /** The step list of a tier; steps already done in `prev` stay done (a tier change keeps the progress). 1.0 is done by definition. */
 function buildFlow(tier, prev) {
   const old = new Map((Array.isArray(prev?.steps) ? prev.steps : []).map((x) => [x.id, x]))
   const now = new Date().toISOString()
-  return withCurrent({ tier, steps: FLOW_BY_TIER[tier].map((id) => {
+  return withCurrent({ flow: "feature", tier, steps: FLOW_BY_TIER[tier].map((id) => {
     const o = old.get(id)
     if (o?.state === "done") return { id, name: FLOW_STEPS[id], state: "done", at: o.at }
     return id === "1.0" ? { id, name: FLOW_STEPS[id], state: "done", at: now } : { id, name: FLOW_STEPS[id], state: "todo" }
   }) })
 }
+function buildBugfixFlow(prev) {
+  const old = new Map((Array.isArray(prev?.steps) ? prev.steps : []).map((x) => [x.id, x]))
+  const now = new Date().toISOString()
+  return withCurrent({
+    flow: "bugfix",
+    tier: null,
+    steps: FLOW_BUGFIX.map(([id, name]) => {
+      const o = old.get(id)
+      if (o?.state === "done") return { id, name, state: "done", at: o.at }
+      return id === "1.0" ? { id, name, state: "done", at: now } : { id, name, state: "todo" }
+    }),
+  })
+}
 /** A gate passed (ok) -> that step and every earlier one are done; failed -> that step and every later one are todo again. */
 function recordStep(taskDir, id, ok) {
   const tj = readTaskJson(taskDir)
-  const ti = taskTier(taskDir)
-  if (!tj || ti.unset || ti.legacy) return
+  if (!tj) return
+  const fl = taskFlow(taskDir)
   const meta = tj.data.meta && typeof tj.data.meta === "object" ? tj.data.meta : {}
-  let flow = meta.plus_flow
-  if (!flow || flow.tier !== ti.tier || !Array.isArray(flow.steps)) flow = buildFlow(ti.tier, flow)
-  const i = flow.steps.findIndex((x) => x.id === id)
+  let prog = readProgress(meta)
+  if (fl.bugfix) {
+    if (!prog || prog.flow !== "bugfix" || !Array.isArray(prog.steps)) prog = buildBugfixFlow(null)
+  } else {
+    const ti = taskTier(taskDir)
+    if (ti.unset || ti.legacy) return
+    if (!prog || prog.flow === "bugfix" || prog.tier !== ti.tier || !Array.isArray(prog.steps)) prog = buildFlow(ti.tier, prog?.flow === "bugfix" ? null : prog)
+  }
+  const i = prog.steps.findIndex((x) => x.id === id)
   if (i < 0) return
   const now = new Date().toISOString()
-  const steps = flow.steps.map((x, k) => ok
+  const steps = prog.steps.map((x, k) => ok
     ? (k <= i && x.state !== "done" ? { id: x.id, name: x.name, state: "done", at: now } : x)
     : (k >= i && x.state === "done" ? { id: x.id, name: x.name, state: "todo" } : x))
-  const next = withCurrent({ tier: flow.tier, steps })
-  if (JSON.stringify(next) === JSON.stringify(meta.plus_flow)) return
-  meta.plus_flow = next
+  const next = withCurrent({ flow: prog.flow ?? (fl.bugfix ? "bugfix" : "feature"), tier: prog.tier ?? null, steps })
+  const migrated = isProgressObj(meta.plus_flow)
+  if (!migrated && JSON.stringify(next) === JSON.stringify(meta.plus_progress)) return
+  meta.plus_progress = next
+  if (migrated) delete meta.plus_flow
   tj.data.meta = meta
   writeFileSync(tj.path, JSON.stringify(tj.data, null, 2) + (tj.raw.endsWith("\n") ? "\n" : ""))
 }
-const FLOW_GATES = [["anchors", "1.2"], ["align", "1.1"], ["lint-plan", "1.6"], ["design-review", "1.7"], ["test-gate", "2.4"], ["ocr-gate", "2.5"]]
+const FLOW_GATES = [["anchors", "1.2"], ["align", "1.1"], ["lint-plan", "1.6"], ["design-review", "1.7"], ["bug-plan", "1.6"], ["bug-verify", "2.4"], ["test-gate", "2.4"], ["ocr-gate", "2.5"]]
+const FEATURE_ONLY_FLOW_CMDS = new Set(["align", "anchors", "lint-plan", "design-review"])
+const BUGFIX_ONLY_FLOW_CMDS = new Set(["bug-plan", "bug-verify"])
 /** After a gate command: record its result. A gate that was switched off or does not apply leaves the record alone. */
 function recordFlow(cmd, taskDir, reps) {
   if (!taskDir) return
+  if (taskFlow(taskDir).bugfix ? FEATURE_ONLY_FLOW_CMDS.has(cmd) : BUGFIX_ONLY_FLOW_CMDS.has(cmd)) return
   const skipped = (r) => r.notes.some((n) => /^skipped:/.test(n))
   // a gate in `warn` mode that WOULD have blocked has not passed (applyMode moved its errors into warnings)
   const passed = (r) => r.ok && !r.warnings.some((w) => /^\(gates\.\w+=warn, would block otherwise\)/.test(w))
   if (cmd === "pre-start") {
-    for (const r of reps) { const g = FLOW_GATES.find(([p]) => r.title.startsWith(p)); if (g && !skipped(r) && !passed(r)) { recordStep(taskDir, g[1], false); return } }
+    for (const r of reps) { const g = FLOW_GATES.find(([p]) => r.title.startsWith(p)); if (g && !skipped(r) && !r.ok) { recordStep(taskDir, g[1], false); return } }
     if (reps.every((r) => r.ok)) recordStep(taskDir, "1.4", true)
+    return
+  }
+  if (cmd === "test") {
+    const active = reps.filter((r) => !skipped(r))
+    if (active.length) recordStep(taskDir, "2.4", active.every(passed))
     return
   }
   const g = FLOW_GATES.find(([p]) => reps[0]?.title.startsWith(p))
@@ -551,7 +592,24 @@ function writeTier(taskDir, tier, reason, suggested = null) {
   meta.plus_tier = tier
   if (reason) meta.plus_tier_reason = reason; else delete meta.plus_tier_reason
   if (suggested) { meta.plus_tier_suggested = suggested; meta.plus_tier_override = true } else { delete meta.plus_tier_suggested; delete meta.plus_tier_override }
-  meta.plus_flow = buildFlow(tier, meta.plus_flow)
+  const prev = readProgress(meta)
+  meta.plus_progress = buildFlow(tier, prev?.flow === "bugfix" ? null : prev)
+  if (isProgressObj(meta.plus_flow)) delete meta.plus_flow
+  tj.data.meta = meta
+  writeFileSync(tj.path, JSON.stringify(tj.data, null, 2) + (tj.raw.endsWith("\n") ? "\n" : ""))
+}
+
+/** Record an observed tier suggestion when lint-plan or test detects a task exceeding its chosen tier (never downgrades). */
+function recordTierSuggestion(taskDir, tier, suggested) {
+  if (!taskDir || taskFlow(taskDir).bugfix || TIER_RANK[suggested] <= TIER_RANK[tier]) return
+  const tj = readTaskJson(taskDir)
+  if (!tj) return
+  const meta = tj.data.meta && typeof tj.data.meta === "object" ? tj.data.meta : {}
+  if (typeof meta.plus_tier !== "string" || !meta.plus_tier.trim()) return
+  const cur = typeof meta.plus_tier_suggested === "string" ? meta.plus_tier_suggested.trim().toUpperCase() : ""
+  if (cur && TIER_RANK[cur] >= TIER_RANK[suggested]) return
+  meta.plus_tier_suggested = suggested
+  meta.plus_tier_override = true
   tj.data.meta = meta
   writeFileSync(tj.path, JSON.stringify(tj.data, null, 2) + (tj.raw.endsWith("\n") ? "\n" : ""))
 }
@@ -579,7 +637,6 @@ function cmdTier(taskDir, value, opts, cfg) {
   if (!TIERS.includes(t)) fail2("tier must be S, M or L")
   const reason = typeof opts.reason === "string" ? opts.reason.trim() : ""
   if (t !== "L" && reason.length < 6) fail2(`tier ${t} needs --reason "<why this task is small>" (>= 6 chars): the human decision is the audit trail`)
-  // The tier is a human call, but the cheap facts are checked: S/M cannot cover Service/Controller work beyond their limit.
   const changed = (() => { const r = git(["diff", "--name-only", "--diff-filter=ACMR", "--relative", "HEAD"]); const u = git(["ls-files", "--others", "--exclude-standard"]); return [...new Set([...(r.ok ? r.out.split("\n") : []), ...(u.ok ? u.out.split("\n") : [])].filter(Boolean))].map(toPosix) })()
   const sc = svcCtlChanges(changed, cfg)
   // The tier is the human's call and is kept. The cheap facts only produce a recommendation (stored next to it as audit trail).
@@ -769,7 +826,7 @@ const TYPE_RE = { 正常: /正常|normal/i, 边界: /边界|boundary/i, 异常: 
  * Truth-type findings (anchors that do not exist, files that do not exist, a PRD requirement nobody covers, a Service without
  * normal/boundary/error tests, a size limit) are errors. Legacy (v1.x) tasks get the format findings as warnings only.
  */
-function lintPlan(taskDir, cfg, ti = taskTier(taskDir)) {
+function lintPlan(taskDir, cfg, ti = taskTier(taskDir), opts = {}) {
   const rep = new Report(`lint-plan  ${relative(ROOT, taskDir)}`)
   if (taskFlow(taskDir).bugfix) { rep.note("flow bugfix: this gate belongs to the feature flow — a bug fix is checked by `gate bug-plan` / `gate bug-verify`"); return rep }
   const soft = (m) => (ti.legacy ? rep.warn(`legacy task: ${m}`) : rep.error(m))
@@ -887,6 +944,7 @@ function lintPlan(taskDir, cfg, ti = taskTier(taskDir)) {
   if (ti.tier === "M") {
     const mods = new Set([...needTest.values()].map(moduleOf))
     if (needTest.size > cfg.tiers.maxClassesM || mods.size > 1) rep.warn(`tier M (your choice, kept) covers ${needTest.size} Service/Controller class(es) in ${mods.size} module(s); suggested size: up to ${cfg.tiers.maxClassesM} in one module`)
+    if (opts.record !== false && !ti.inherited && (needTest.size > cfg.tiers.maxClassesM || mods.size > 1)) recordTierSuggestion(taskDir, "M", "L")
   }
   const matrix = findSection(iSecs, "测试矩阵")
   const mrows = matrix ? parseTable(matrix.body) : []
@@ -1205,8 +1263,11 @@ function cmdFlow(taskDir, value, opts) {
     meta.plus_flow = "bugfix"
     delete meta.plus_tier
     delete meta.plus_tier_reason
+    delete meta.plus_tier_suggested
+    delete meta.plus_tier_override
     if (src) meta.plus_bug_source = src; else delete meta.plus_bug_source
-  } else { delete meta.plus_flow; delete meta.plus_bug_source }
+    meta.plus_progress = buildBugfixFlow(meta.plus_progress?.flow === "bugfix" ? meta.plus_progress : null)
+  } else { delete meta.plus_flow; delete meta.plus_bug_source; if (meta.plus_progress?.flow === "bugfix") delete meta.plus_progress }
   tj.data.meta = meta
   writeFileSync(tj.path, JSON.stringify(tj.data, null, 2) + (tj.raw.endsWith("\n") ? "\n" : ""))
   console.log(v === "bugfix"
@@ -1541,7 +1602,7 @@ function cmdStatus(taskDir, cfg) {
   for (const f of ["reviews/design-review.md", "reviews/design-review-resolution.md", "usage.md"]) console.log(`  ${existsSync(join(taskDir, f)) ? "✓" : "–"} ${f}`)
   if (ti.unset) { console.log("  next: propose the tier with reasons, let the user choose, then `gate seed <task>`"); return 0 }
   const steps = [["align", () => runGate("align", cfg, "align", () => alignGate(taskDir, cfg, ti)), "step 1.6: clarify with the user (/grill-me for M/L), fill prd.md, set 对齐状态：已对齐"]]
-  if (ti.tier !== "S") steps.push(["lint-plan", () => runGate("lintPlan", cfg, "lint-plan", () => lintPlan(taskDir, cfg, ti)), "step 1.6: draft design.md / implement.md (skill plus-draft), fix what lint-plan lists"])
+  if (ti.tier !== "S") steps.push(["lint-plan", () => runGate("lintPlan", cfg, "lint-plan", () => lintPlan(taskDir, cfg, ti, { record: false })), "step 1.6: draft design.md / implement.md (skill plus-draft), fix what lint-plan lists"])
   if (ti.tier === "L") steps.push(["design-review", () => runGate("designReview", cfg, "design-review", () => designReview(taskDir, cfg, ti)), "step 1.7: dispatch plus-design-reviewer, answer every blocker in design-review-resolution.md"])
   let next = null
   for (const [name, run, hint] of steps) {
@@ -1671,13 +1732,17 @@ function testGate(taskDir, cfg, opts = {}) {
     if (!groups.has(mod)) groups.set(mod, new Set())
     for (const c of existing) groups.get(mod).add(basename(c, ".java"))
   }
-  // Tier limits: S never changes Service/Controller code; M stays small (<= maxClassesM classes, one module).
+  // Tier limits: S/M only warn (the human's choice stands), and record the suggested tier on direct test runs.
   if (ti && !ti.unset && concrete.length > 0) {
     const label = ti.legacy && ti.tier === "S" ? "marked lightweight" : `tier ${ti.tier}`
     if (ti.tier === "S") rep.warn(`task is ${label}${ti.reason ? ` (${ti.reason})` : ""} but changes ${concrete.length} Service/Controller file(s): ${concrete.slice(0, 3).join(", ")}${concrete.length > 3 ? ", …" : ""} — tier S is your choice and is kept; the unit-test rules above still apply`)
     else if (ti.tier === "M") {
       const mods = new Set(concrete.map(moduleOf))
       if (concrete.length > cfg.tiers.maxClassesM || mods.size > 1) rep.warn(`tier M (your choice, kept): this change has ${concrete.length} Service/Controller class(es) in ${mods.size} module(s); suggested size: up to ${cfg.tiers.maxClassesM} in one module`)
+    }
+    if (!staged && !ti.legacy && !ti.inherited) {
+      const sug = suggestTier(concrete, cfg)
+      if (TIER_RANK[sug] > TIER_RANK[ti.tier]) recordTierSuggestion(taskDir, ti.tier, sug)
     }
   }
   return { rep, groups }
@@ -2018,14 +2083,14 @@ function main() {
   const taskArg = pos[1]
   let code = 0
   const reps = []
-  let flowTask = null // the task whose gate result goes into task.json meta.plus_flow
+  let flowTask = null // the task whose gate result goes into task.json meta.plus_progress
 
   switch (cmd) {
     case "tier": return process.exit(cmdTier(resolveTask(taskArg), pos[2], opts, cfg))
     case "lightweight": console.log("note: `lightweight` is deprecated — use `gate tier <task> S --reason \"…\"`"); return process.exit(cmdTier(resolveTask(taskArg), "S", opts, cfg))
     case "seed": return process.exit(cmdSeed(resolveTask(taskArg), cfg, opts))
     case "flow": return process.exit(cmdFlow(resolveTask(taskArg), pos[2], opts))
-    case "bug-plan": reps.push(runGate("bugfix", cfg, "bug-plan", () => bugfixPlan(resolveTask(taskArg), cfg))); break
+    case "bug-plan": flowTask = resolveTask(taskArg); reps.push(runGate("bugfix", cfg, "bug-plan", () => bugfixPlan(flowTask, cfg))); break
     case "bug-verify": {
       if (gateMode(cfg, "bugfix") === "off") { reps.push(skippedReport("bug-verify", "bugfix")); break }
       reps.push(applyMode(bugfixVerify(resolveTask(taskArg), cfg, { base: opts.base, staged: !!opts.staged }).rep, cfg, "bugfix"))

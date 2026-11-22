@@ -7,7 +7,7 @@
 [![npm](https://img.shields.io/npm/v/@luke8050/trellis-plus?color=blue)](https://www.npmjs.com/package/@luke8050/trellis-plus)
 [![node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)](https://nodejs.org)
 [![license](https://img.shields.io/badge/license-MIT-blue)](#license)
-[![tests](https://img.shields.io/badge/regression-819%20assertions-success)](./trellis-plus/test-harness)
+[![tests](https://img.shields.io/badge/regression-1067%20assertions-success)](./trellis-plus/test-harness)
 
 **Trellis**（`trellis init`，OpenCode 平台）负责"任务 → 计划 → 实现 → 检查 → 提交"的骨架。trellis-plus 在这个骨架上补四件事，且几乎不增加 token 开销——所有检查都是 Node 脚本在本地跑，不调用模型。
 
@@ -58,8 +58,8 @@ trellis-plus 因此只做两件事：
 
 ### 前置条件
 
-- 项目已执行 `trellis init --opencode`（Trellis 0.6.17），是 git 仓库，含 `.trellis/` 与 `.opencode/`
-- Node ≥ 18、python3、git
+- git 仓库（新项目可用 `install --git-init` 一步初始化；若分步执行 `apply`，项目需已执行 `trellis init --opencode`，含 `.trellis/` 与 `.opencode/`）
+- Node ≥ 18、python3 ≥ 3.9、git
 - 可选：`ocr`（open-code-review）、Maven、`/grill-me` 澄清技能（没装就跳过，安装时不检查）
 
 ### 安装
@@ -75,7 +75,7 @@ npx @luke8050/trellis-plus install <project> --dry-run     # 只打印计划，�
 |---|---|
 | `-u, --user <名字>` | `trellis init` 需要的开发者名；缺省依次取环境变量 `TRELLIS_DEVELOPER`、`git config user.name` |
 | `--allow-version` | 已有项目的 Trellis 版本不是 0.6.17 时，默认**拒绝**（补丁锚点依赖上游原文）；加此项强行尝试 |
-| `--trellis-pkg <spec>` | 内网 / 离线：用本地 tgz 或私有源的包代替 `@mindfoldhq/trellis@0.6.17`（如 `./mindfoldhq-trellis-0.6.17.tgz`，可先在有网机器 `npm pack` 得到） |
+| `--trellis-pkg <spec>` | 内网 / 离线：用本地 tgz 或私有源的包代替 `@mindfoldhq/trellis@0.6.17`（如 `./mindfoldhq-trellis-0.6.17.tgz`，可先在有网机器 `npm pack` 得到；相对路径按当前目录解析） |
 | `--git-init` | 项目目录不是 git 仓库时先 `git init`（否则 pre-commit hook 会被跳过并给出提示） |
 | `--dry-run` | 只打印计划 |
 
@@ -126,8 +126,8 @@ npx @luke8050/trellis-plus apply <project> --dry-run
 
 ### 装了什么
 
-- 新增：`.trellis/plus/{gate.mjs,plus.config.json,templates/}`、`.trellis/spec/guides/`、`.opencode/agents/plus-design-reviewer.md`、`.opencode/skills/plus-{draft,test-gate,ocr-review}/`、`.opencode/commands/plus-grill-design.md`
-- 打补丁：`workflow.md`（块级插入）、`task.py`（`start` 前置门禁）、`trellis-context.js`、`trellis-implement.md` / `trellis-check.md`、`.git/hooks/pre-commit`
+- 新增：`.trellis/plus/{gate.mjs,plus.config.json,templates/}`、`.trellis/spec/guides/`、`.opencode/agents/plus-design-reviewer.md`、`.opencode/skills/plus-{draft,test-gate,ocr-review,bugfix}/`、`.opencode/commands/plus-grill-design.md`
+- 打补丁：`workflow.md`（块级插入）、`task.py`（`start` 前置门禁）、`trellis-context.js`、`trellis-implement.md`（引导先读 `AGENTS.md` 编码规范） / `trellis-check.md`、`AGENTS.md`（编码规范块）、`.git/hooks/pre-commit`
 - 把 `.trellis/plus/` 与 `.opencode/` 的新增文件提交进仓库，队友不用装工具，直接 `node .trellis/plus/gate.mjs …`
 
 ## 命令
@@ -137,6 +137,7 @@ npx @luke8050/trellis-plus apply <project> --dry-run
 | `install [<project>] [-u <名字>] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]` | **一条命令**：固定版本 Trellis 0.6.17 `init --opencode` + `apply --all` + `doctor`（详见上面的"安装"） |
 | `update [<project>] [--dry-run] [--allow-version] [--allow-downgrade] [--trellis-pkg <spec>]` | **升级已装项目**：固定版本 `trellis update --force` + 按上次选项 `apply` + `doctor`；`spec/ tasks/ workspace/ .developer config.yaml` 等逐字节保留（详见上面的"升级"） |
 | `apply <project> [--dry-run] [--all] [--force]` | 安装 / 升级。幂等；升级时清理旧版本装过而当前版本不再提供的文件（本地改过的保留并告警） |
+| `status [<project>] [--all] [--json]` | 查看激活任务的流程进度（读 `task.json` 的 `meta.plus_progress`，支持 feature 与 bugfix 流程及子任务继承级别） |
 | `doctor <project> [--fix]` | 体检：文件是否齐全、补丁是否被 `trellis update` 冲掉、配置是否合法。**每次 `trellis update` 之后跑一次** |
 | `revert <project> [--purge]` | 还原所有补丁；`--purge` 连随包文件一起删 |
 
@@ -196,7 +197,7 @@ node .trellis/plus/gate.mjs <command> [task]
 
 | 命令 | 作用 |
 |---|---|
-| `tier <task> [S\|M\|L] [--reason]` | 查看 / 设置级别；S 与 M 必须写原因；**级别以人的选择为准**：工作区改动超出建议规模时只告警，并把建议级别记入 `meta.plus_tier_suggested` / `plus_tier_override` |
+| `tier <task> [S\|M\|L] [--reason]` | 查看 / 设置级别；S 与 M 必须写原因；**级别以人的选择为准**：工作区或计划（`lint-plan` / `test`）超出建议规模时只告警，并把建议级别记入 `meta.plus_tier_suggested` / `plus_tier_override` |
 | `seed <task>` | 按级别生成文档模板（替换 Trellis 自带的 `TBD` 骨架） |
 | `align <task>` | `prd.md`：对齐状态、待确认问题清零、决策记录非空、需求编号 `R<n>` |
 | `anchors <task>` | 核对 `design.md` / `implement.md` / `code-map.md` 里的 `文件:行#符号` 锚点是否真实存在 |
@@ -209,7 +210,7 @@ node .trellis/plus/gate.mjs <command> [task]
 | `pre-commit [--hook]` | test + ocr；`--hook` 只看已暂存文件 |
 | `gates` / `matrix` / `usage` / `status` | 当前开关、覆盖矩阵、按阶段 token 统计、下一步（均 0 token） |
 
-**进度记录与查看**：各门禁通过 / 失败时自动把流程写进 `task.json` 的 `meta.plus_flow`（级别、全部步骤、每步 done/todo、当前步骤）。查看：`node trellis-plus.mjs status [<项目>] [--all] [--json]`——默认列出 `in_progress` 与当前会话任务，显示进度条与每一步 ✔ ▶ ○；`--all` 列出全部任务；`--json` 供脚本使用。
+**进度记录与查看**：各门禁通过 / 失败时自动把流程写进 `task.json` 的 `meta.plus_progress`（兼容读取旧 `meta.plus_flow` 对象；含流程/级别、全部步骤、每步 done/todo、当前步骤）。查看：`node trellis-plus.mjs status [<项目>] [--all] [--json]`——默认列出 `in_progress` 与当前会话任务，显示进度条与每一步 ✔ ▶ ○；`--all` 列出全部任务；`--json` 供脚本使用。
 
 任务选择顺序：`--task` > `TRELLIS_PLUS_TASK` > 会话任务 > 唯一的 in_progress 任务；多个且无提示时不猜——命令行报错，hook 里降为告警。整体绕过：`TRELLIS_PLUS_SKIP_GATE=1`。
 
@@ -228,7 +229,7 @@ node .trellis/plus/gate.mjs <command> [task]
 | `ocr.*` | `mode`（`auto` / `cli` / `delegate`）、`maxRerun`、`blockingSeverities` |
 | `hook.runTests` | hook 里是否真跑 Maven（默认只做静态检查） |
 
-standard 档下 `designReview` 与 `hook` 为告警（git hook 默认只提示、不拦提交）、`manifests` 关闭，其余阻断；要让 hook 拦提交用 `"gates": {"hook": "error"}` 或 `profile: strict`。`node .trellis/plus/gate.mjs gates` 查看当前生效值。
+standard 档下 `designReview` 为告警、`manifests` 关闭，其余（含 `hook` 与 `bugfix`）默认阻断；`light` 档下 `hook`、`bugfix` 等降为 `warn`。要让 hook 只提示不阻断可用 `"gates": {"hook": "warn"}` 或 `profile: light`。`node .trellis/plus/gate.mjs gates` 查看当前生效值。
 
 ## 仓库结构
 
@@ -240,15 +241,16 @@ standard 档下 `designReview` 与 `hook` 为告警（git hook 默认只提示�
 ## 开发与测试
 
 ```bash
+# 先在空目录生成上游 BASE（仓库已移除上游产物，并需删掉 .git）
+mkdir -p /tmp/trellis-base && (cd /tmp/trellis-base && npx -y -p @mindfoldhq/trellis@0.6.17 trellis init --opencode -u regression -y && rm -rf .git)
 cd trellis-plus
-TRELLIS_DEVELOPER=<任意名字> BASE=../trellis-opencode bash test-harness/run-regression.sh
+TRELLIS_DEVELOPER=<任意名字> BASE=/tmp/trellis-base bash test-harness/run-regression.sh
 ```
 
 - 必须用 bash；退出码 = 失败断言数。
 - 全程使用假 `ocr` / 假 `mvn` / 夹具，不联网。
 - 每条门禁规则都有正例、反例，以及**反向对照**：临时把规则逻辑改坏，同一条断言必须失败。规则在自身变异下仍然通过，说明测试是假的。
-- 结果（Linux / GNU coreutils）：**819 通过 / 0 失败 / 1 跳过**（跳过的是 v1.1 → v2 升级用例，需 `V11_TOOL`）。
-- macOS/BSD 上同样可跑通（`sed -i` / `touch -d` 已改为可移植写法），实测 **819 通过 / 0 失败 / 1 跳过**。
+- 实测结果（macOS，兼容 Linux / GNU coreutils）：**1067 通过 / 0 失败 / 1 跳过**（跳过的是 v1.1 → v2 升级用例，需 `V11_TOOL`）。
 
 发布新版本只需改 `package.json` 的 `version` —— 安装器从那里读版本号并写进项目的 `plus.config.json`，仓库里没有第二处硬编码的版本。
 

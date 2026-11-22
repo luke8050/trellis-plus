@@ -686,6 +686,7 @@ check "prd+design+implement over the total hint only warns" 0 "WARN  prd\+design
 reverse "total hint" 1 'if (total > L.total) rep.warn(' 'if (false) rep.warn(' chk 0 "WARN  prd\+design\+implement is" $G lint-plan "$T"
 cp "$WORK/plus.config.bak" "$W/.trellis/plus/plus.config.json"
 # tier M: at most 3 classes
+TM_ro="$(newtask "$W" "lpro$RANDOM")"; $G tier "$TM_ro" M --reason "human chose M" >/dev/null 2>&1
 for n in A B C D; do printf 'package com.acme;\npublic class %sService { public int f() { return 1; } }\n' $n > "$W/src/main/java/com/acme/${n}Service.java"; done
 fill "$TM" M; python3 - "$W/$TM/implement.md" <<'PY'
 import sys
@@ -697,6 +698,24 @@ PY
 check "M: more than 3 Service/Controller classes in the plan only warns (the human chose M)" 0 "WARN  tier M \(your choice, kept\) covers 6 Service/Controller class\(es\) in 1 module\(s\)" $G lint-plan "$TM"
 hasnt "...and never says to raise the tier" "raise the tier"
 reverse "M size in the plan is a warning, not an error" 1 'if (needTest.size > cfg.tiers.maxClassesM || mods.size > 1) rep.warn(' 'if (needTest.size > cfg.tiers.maxClassesM || mods.size > 1) rep.error(' chk 0 "your choice, kept" $G lint-plan "$TM"
+sugg_is() { python3 - "$1" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf8")).get("meta", {})
+print("suggested=%s override=%s" % (m.get("plus_tier_suggested"), m.get("plus_tier_override")))
+PY
+}
+clear_sugg() { python3 - "$1" <<'PY'
+import json, sys
+f = sys.argv[1]; d = json.load(open(f, encoding="utf8")); m = d.get("meta", {})
+m.pop("plus_tier_suggested", None); m.pop("plus_tier_override", None); json.dump(d, open(f, "w", encoding="utf8"), indent=2)
+PY
+}
+check "...lint-plan records plus_tier_suggested=L in task.json" 0 "suggested=L override=True" sugg_is "$W/$TM/task.json"
+lp_sugg_fresh() { local t; t="$(newtask "$W" "lpsg$RANDOM")"; $G tier "$t" M --reason "human chose M" >/dev/null 2>&1; clear_sugg "$W/$t/task.json"; $G seed "$t" >/dev/null 2>&1; cp "$W/$TM/prd.md" "$W/$t/prd.md"; cp "$W/$TM/design.md" "$W/$t/design.md"; cp "$W/$TM/implement.md" "$W/$t/implement.md"; $G lint-plan "$t" >/dev/null 2>&1; sugg_is "$W/$t/task.json"; }
+reverse "lint-plan records tier suggestion" 1 'if (opts.record !== false && !ti.inherited && (needTest.size > cfg.tiers.maxClassesM || mods.size > 1)) recordTierSuggestion(taskDir, "M", "L")' '' chk 0 "suggested=L override=True" lp_sugg_fresh
+$G seed "$TM_ro" >/dev/null 2>&1; cp "$W/$TM/prd.md" "$W/$TM_ro/prd.md"; cp "$W/$TM/design.md" "$W/$TM_ro/design.md"; cp "$W/$TM/implement.md" "$W/$TM_ro/implement.md"
+$G status "$TM_ro" >/dev/null 2>&1
+check "...gate status does NOT write plus_tier_suggested (stays read-only)" 0 "suggested=None override=None" sugg_is "$W/$TM_ro/task.json"
 rm -f "$W"/src/main/java/com/acme/[ABCD]Service.java
 # tier S
 TSx="$(newtask "$W" lps)"; $G tier "$TSx" S --reason "docs only change" >/dev/null; cp "$SAMPLE/prd.md" "$W/$TSx/prd.md"
@@ -1003,9 +1022,30 @@ check "tier M + 1 changed Service with a test passes" 0 "ok  src/main/java/com/a
 git checkout -q -- .
 for n in A B C D; do printf 'package com.acme;\npublic class %sService {\n    public int f() {\n        return 1;\n    }\n}\n' $n > src/main/java/com/acme/${n}Service.java; printf 'package com.acme;\nimport org.junit.jupiter.api.Test;\nclass %sServiceTest { @Test void f_ok() { new %sService().f(); } }\n' $n $n > src/test/java/com/acme/${n}ServiceTest.java; done
 git add -A >/dev/null 2>&1; git -c user.email=a@b -c user.name=t commit -qm four --no-verify >/dev/null 2>&1
+TM_hook="$(newtask "$W" "tghk$RANDOM")"; $G tier "$TM_hook" M --reason "human chose M" >/dev/null 2>&1
 for n in A B C D; do sedi 's/return 1;/return 2;/' src/main/java/com/acme/${n}Service.java; echo "// t" >> src/test/java/com/acme/${n}ServiceTest.java; done
 check "tier M + 4 changed Services (each with its test) passes with a warning (the human's tier is kept)" 0 "WARN  tier M \(your choice, kept\): this change has 4 Service/Controller class\(es\) in 1 module\(s\)" $G test --task "$TMt"
 reverse "tier M size in the test gate is a warning, not an error" 1 'if (concrete.length > cfg.tiers.maxClassesM || mods.size > 1) rep.warn(' 'if (concrete.length > cfg.tiers.maxClassesM || mods.size > 1) rep.error(' chk 0 "your choice, kept" $G test --task "$TMt"
+tsugg_is() { python3 - "$1" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf8")).get("meta", {})
+print("tier=%s suggested=%s override=%s" % (m.get("plus_tier"), m.get("plus_tier_suggested"), m.get("plus_tier_override")))
+PY
+}
+clear_tsugg() { python3 - "$1" <<'PY'
+import json, sys
+f = sys.argv[1]; d = json.load(open(f, encoding="utf8")); m = d.get("meta", {})
+m.pop("plus_tier_suggested", None); m.pop("plus_tier_override", None); json.dump(d, open(f, "w", encoding="utf8"), indent=2)
+PY
+}
+check "...direct test gate on tier S records plus_tier_suggested=M" 0 "tier=S suggested=M override=True" tsugg_is "$W/$TS/task.json"
+check "...direct test gate on tier M (>3 classes) records plus_tier_suggested=L" 0 "tier=M suggested=L override=True" tsugg_is "$W/$TMt/task.json"
+tg_sugg_fresh() { local t; t="$(newtask "$W" "tgsg$RANDOM")"; $G tier "$t" M --reason "human chose M" >/dev/null 2>&1; clear_tsugg "$W/$t/task.json"; $G test --task "$t" >/dev/null 2>&1; tsugg_is "$W/$t/task.json"; }
+reverse "testGate records tier suggestion" 1 'if (TIER_RANK[sug] > TIER_RANK[ti.tier]) recordTierSuggestion(taskDir, ti.tier, sug)' '' chk 0 "tier=M suggested=L override=True" tg_sugg_fresh
+git add src >/dev/null 2>&1
+$G pre-commit --hook --task "$TM_hook" >/dev/null 2>&1 || true
+check "...pre-commit --hook (staged) does NOT mutate task.json with plus_tier_suggested" 0 "tier=M suggested=None override=None" tsugg_is "$W/$TM_hook/task.json"
+git reset -q
 TLt="$(newtask "$W" tgl)"; $G tier "$TLt" L >/dev/null
 check "tier L has no class limit" 0 "ok  src/main/java/com/acme/DService.java" $G test --task "$TLt"
 git checkout -q -- .; git clean -fdq src
@@ -1337,17 +1377,17 @@ class OrderControllerTest { @Test void post_ok() {} }
 X
 sedi 's/void helperOnly() {}/@org.junit.jupiter.api.Test void left_ok() {}/' src/test/java/com/acme/StockServiceTest.java
 git add -A >/dev/null 2>&1; git -c user.email=a@b -c user.name=t commit -qm complete --no-verify >/dev/null 2>&1
-# default profile (standard): the hook only warns. Everything below that tests BLOCKING runs with gates.hook=error (committed, so `git checkout -- .` keeps it)
+# default profile (standard): the hook blocks (error). light profile warns.
 echo "// x" >> src/main/java/com/acme/OrderService.java; git add src
-check "default profile: the hook only warns — an untested source change is let through" 0 "\(hook=warn, profile standard\) the checks above would block this commit" $G pre-commit --hook
-has "...and still prints what is wrong" "was not added/modified in this change"
-reverse "the standard profile makes the hook warn" 1 'standard: { designReview: "warn", manifests: "off", hook: "warn" }' 'standard: { designReview: "warn", manifests: "off" }' chk 0 "hook=warn, profile standard" $G pre-commit --hook
-git reset -q; git checkout -q -- .
+check "default profile: the hook blocks an untested source change" 1 "commit blocked by the pre-commit hook" $G pre-commit --hook
 python3 - "$W/.trellis/plus/plus.config.json" <<'PY3'
 import json, sys
-f = sys.argv[1]; d = json.load(open(f, encoding="utf8")); d.setdefault("gates", {})["hook"] = "error"; json.dump(d, open(f, "w", encoding="utf8"), indent=2)
+f = sys.argv[1]; d = json.load(open(f, encoding="utf8")); d["profile"] = "light"; json.dump(d, open(f, "w", encoding="utf8"), indent=2)
 PY3
-git add -A >/dev/null 2>&1; gc -m hook-error
+check "light profile: the hook only warns — an untested source change is let through" 0 "\(hook=warn, profile light\) the checks above would block this commit" $G pre-commit --hook
+has "...and still prints what is wrong" "was not added/modified in this change"
+reverse "the light profile makes the hook warn" 1 'light: { lintPlan: "warn", designReview: "off", manifests: "off", ocr: "warn", bugfix: "warn", hook: "warn" }' 'light: { lintPlan: "warn", designReview: "off", manifests: "off", ocr: "warn", bugfix: "warn" }' chk 0 "hook=warn, profile light" $G pre-commit --hook
+git reset -q; git checkout -q -- .
 export FAKE_OCR_FINDINGS_FILE="$HERE/fixtures/ocr/findings-high-low.json"
 gcm() { git -c user.email=a@b -c user.name=t commit -q -m "$1" 2>&1; }          # a real commit: the hook runs
 stage_ok() { echo "// $RANDOM" >> src/main/java/com/acme/OrderService.java; echo "// $RANDOM" >> src/test/java/com/acme/OrderServiceTest.java; git add src; }
@@ -1508,8 +1548,8 @@ check "reverse: an oversized template is rejected" 1 - impl_slim "$WORK/impl.big
 check "the lint fixture (a valid plan without 预期 column / per-step extras) is slim as well" 0 - impl_slim "$HERE/fixtures/lint/implement.md"
 # skills
 skills_ok() { for sk in plus-draft plus-test-gate plus-ocr-review; do f="$1/assets/skills/$sk/SKILL.md"; head -1 "$f" | grep -q '^---$' && grep -q "^name: $sk$" "$f" && grep -q '^description: ' "$f" || { echo "bad skill $sk"; return 1; }; done
-  [ ! -e "$1/assets/skills/plus-align" ] && [ ! -e "$1/assets/skills/plus-planning-depth" ]; }
-check "skills: plus-draft / plus-test-gate / plus-ocr-review with frontmatter; plus-align and plus-planning-depth are gone" 0 - skills_ok "$TOOL"
+  [ ! -e "$1/assets/skills/plus-align" ] && [ ! -e "$1/assets/skills/plus-planning-depth" ] && ! grep -q "tier S that changes a Service/Controller fails" "$1/assets/skills/plus-test-gate/SKILL.md"; }
+check "skills: plus-draft / plus-test-gate / plus-ocr-review with frontmatter; S-tier no longer fails in plus-test-gate; old skills gone" 0 - skills_ok "$TOOL"
 # stale references to removed concepts
 stale_refs() { grep -rnE 'alignment\.md|plus-align|plus-planning-depth|plus-design-accuracy|plus-req-coverage|plus-impact-analysis|__ALIGN_SKILL__|design-review-rubric|REQ-[0-9]|DES-[0-9]|\bIMP-[0-9]|step 1\.8|idMode' "$1/assets/workflow" "$1/assets/skills" "$1/assets/agents" "$1/assets/spec" "$1/assets/patches" "$1/assets/plus/templates" "$1/assets/plus/plus.config.json" | grep -v 'v1\.x key'; [ $? -eq 1 ]; }
 check "no stale references to v1.1 concepts in the shipped assets" 0 - stale_refs "$TOOL"
@@ -1553,14 +1593,16 @@ PY2
 cp "$W/.trellis/plus/plus.config.json" "$WORK/n.cfg"
 T="$(mkplan sw L)"
 check "gates lists all 8 gates; the default profile is standard" 0 "profile: standard" $G gates
-LAST="$($G gates 2>&1)"; [ "$(echo "$LAST" | grep -cE '^  [a-zA-Z]+ +error ')" = "5" ] && [ "$(echo "$LAST" | grep -cE '^  designReview +warn ')" = "1" ] && [ "$(echo "$LAST" | grep -cE '^  hook +warn ')" = "1" ] && [ "$(echo "$LAST" | grep -cE '^  manifests +off ')" = "1" ] && ok "...standard: 5 gates error (incl. bugfix), designReview warn, hook warn, manifests off" || { bad "...standard: 5 gates error (incl. bugfix), designReview warn, hook warn, manifests off"; show; }
+LAST="$($G gates 2>&1)"; [ "$(echo "$LAST" | grep -cE '^  [a-zA-Z]+ +error ')" = "6" ] && [ "$(echo "$LAST" | grep -cE '^  designReview +warn ')" = "1" ] && [ "$(echo "$LAST" | grep -cE '^  manifests +off ')" = "1" ] && ok "...standard: 6 gates error (incl. hook & bugfix), designReview warn, manifests off" || { bad "...standard: 6 gates error (incl. hook & bugfix), designReview warn, manifests off"; show; }
 std_manifests_off() { setcfg '{"profile":"standard"}'; local o; o="$($G gates 2>&1)"; setcfg '{}'; echo "$o" | grep -qE '^  manifests +off '; }
-reverse "standard profile skips manifests" 1 'standard: { designReview: "warn", manifests: "off", hook: "warn" }' 'standard: { designReview: "warn", manifests: "warn", hook: "warn" }' chk 0 - std_manifests_off
-std_hook_warn() { setcfg '{"profile":"standard"}'; local o; o="$($G gates 2>&1)"; setcfg '{}'; echo "$o" | grep -qE '^  hook +warn '; }
-check "standard profile: the git hook is warn" 0 - std_hook_warn
-reverse "standard profile makes the hook warn" 1 'standard: { designReview: "warn", manifests: "off", hook: "warn" }' 'standard: { designReview: "warn", manifests: "off" }' chk 0 - std_hook_warn
+reverse "standard profile skips manifests" 1 'standard: { designReview: "warn", manifests: "off" },' 'standard: { designReview: "warn", manifests: "warn" },' chk 0 - std_manifests_off
+std_hook_error() { setcfg '{"profile":"standard"}'; local o; o="$($G gates 2>&1)"; setcfg '{}'; echo "$o" | grep -qE '^  hook +error '; }
+check "standard profile: the git hook is error (blocks commits)" 0 - std_hook_error
+reverse "standard profile keeps the hook as error" 1 'standard: { designReview: "warn", manifests: "off" },' 'standard: { designReview: "warn", manifests: "off", hook: "warn" },' chk 0 - std_hook_error
+light_hook_warn() { setcfg '{"profile":"light"}'; local o; o="$($G gates 2>&1)"; setcfg '{}'; echo "$o" | grep -qE '^  hook +warn '; }
+check "light profile: the git hook is warn" 0 - light_hook_warn
 strict_hook_error() { setcfg '{"profile":"strict"}'; local o; o="$($G gates 2>&1)"; setcfg '{}'; echo "$o" | grep -qE '^  hook +error '; }
-check "strict profile: the git hook still blocks" 0 - strict_hook_error
+check "strict profile: the git hook blocks" 0 - strict_hook_error
 setcfg '{}' # no profile key: the default comes from gate.mjs itself
 reverse "default profile is standard" 1 'profile: "standard",' 'profile: "strict",' chk 0 "profile: standard" $G gates
 setcfg '{"profile":"strict"}'; LAST="$($G gates 2>&1)"; [ "$(echo "$LAST" | grep -cE '^  [a-zA-Z]+ +error ')" = "8" ] && ok "...strict: exactly 8 gate lines with mode error" || { bad "...strict: exactly 8 gate lines with mode error"; show; }
@@ -1645,7 +1687,9 @@ setcfg '{"gates":{"test":"off","ocr":"off"}}'
 check "pre-commit (CLI) with gates.test=off skips the test gate" 0 "skipped: test is off" $G pre-commit --task "$T"
 reverse "pre-commit honours test off" 2 'if (gateMode(cfg, "test") === "off") reps.push(skippedReport("test-gate", "test"))' 'if (false) reps.push(skippedReport("test-gate", "test"))' chk 0 "skipped: test is off" $G pre-commit --task "$T"
 setcfg '{}'
-check "default profile: the hook warns and lets the commit through" 0 "\(hook=warn, profile standard\)" $G pre-commit --hook
+check "default profile (standard): staged untested controller blocks" 1 "commit blocked by the pre-commit hook" $G pre-commit --hook
+setcfg '{"profile":"light"}'
+check "light profile: the hook warns and lets the commit through" 0 "\(hook=warn, profile light\)" $G pre-commit --hook
 setcfg '{"profile":"strict"}'
 check "strict profile: staged untested controller blocks" 1 "commit blocked by the pre-commit hook" $G pre-commit --hook
 setcfg '{"gates":{"hook":"error"}}'
@@ -1763,7 +1807,11 @@ check "global trellis 0.6.16 -> falls back to npx" 0 "Installed" qi env FAKE_TRE
 grep -q "^npx -y -p @mindfoldhq/trellis@0.6.17 trellis init" "$QLOG" && ok "npx is pinned to @mindfoldhq/trellis@0.6.17" || { bad "npx is pinned to @mindfoldhq/trellis@0.6.17"; cat "$QLOG"; }
 QT="$WORK/q-tgz"; mkdir -p "$QT"; : > "$QLOG"
 check "--trellis-pkg <tgz> (offline/intranet) is honoured even when a global trellis matches" 0 "Installed" qi $INST "$QT" -u luke --trellis-pkg ./mindfoldhq-trellis-0.6.17.tgz
-grep -q "^npx -y -p ./mindfoldhq-trellis-0.6.17.tgz trellis init" "$QLOG" && ok "npx got the tarball spec" || { bad "npx got the tarball spec"; cat "$QLOG"; }
+grep -q "^npx -y -p $(pwd -P)/mindfoldhq-trellis-0.6.17.tgz trellis init" "$QLOG" && ok "npx got the resolved tarball path" || { bad "npx got the resolved tarball path"; cat "$QLOG"; }
+QT_CWD="$WORK/q-cwd"; QT_DST="$WORK/q-tgz-rel"; mkdir -p "$QT_CWD" "$QT_DST"; QT_CWD_P="$(cd "$QT_CWD" && pwd -P)"
+pkg_rel_ok() { local d="$WORK/qt-$RANDOM"; mkdir -p "$d"; : > "$QLOG"; ( cd "$QT_CWD" && qi node "${!#}/trellis-plus.mjs" install "$d" -u luke --trellis-pkg ./offline.tgz >/dev/null 2>&1 ) && grep -q "^npx -y -p $QT_CWD_P/offline.tgz trellis init" "$QLOG"; }
+check "--trellis-pkg relative path resolves against caller cwd (not project root)" 0 - pkg_rel_ok "$TOOL"
+reverse_file "--trellis-pkg resolves relative path" trellis-plus.mjs 1 'const spec = resolveTrellisPkg(opt("trellis-pkg"))' 'const spec = opt("trellis-pkg")' pkg_rel_ok
 QNPX="$WORK/q-npx-bin"; QNP="$WORK/q-pkg-no-npx"; mkdir -p "$QNPX" "$QNP"; ln -sf /usr/bin/false "$QNPX/npx"
 check "--trellis-pkg without npx fails in preflight with an actionable hint" 2 "omit --trellis-pkg" env PATH="$QNPX:$QPATH" FAKE_TRELLIS_BASE="$BASE" FAKE_TRELLIS_LOG="$QLOG" node "$TOOL/trellis-plus.mjs" install "$QNP" -u luke --trellis-pkg ./offline.tgz
 [ ! -e "$QNP/.trellis" ] && ok "...and nothing was patched" || bad "...and nothing was patched"
@@ -1894,14 +1942,21 @@ RP="$WORK/r-prev"; fresh "$RP"; node "$TOOL/trellis-plus.mjs" apply "$RP" --hard
 check "update re-applies only the previously chosen options" 0 "Updated:" ri $UPD "$RP"
 [ ! -f "$RP/.git/hooks/pre-commit" ] && ok "git hook was not enabled before, still not" || bad "git hook was not enabled before, still not"
 cmp -s "$BASE/.opencode/agents/trellis-check.md" "$RP/.opencode/agents/trellis-check.md" && ok "agent prompts untouched (not enabled before)" || bad "agent prompts untouched (not enabled before)"
+r_plain_apply() { local d="$WORK/rplain-$RANDOM"; fresh "$d"; node "${!#}/trellis-plus.mjs" apply "$d" >/dev/null 2>&1; ri node "${!#}/trellis-plus.mjs" update "$d" >/dev/null 2>&1 && [ ! -e "$d/.git/hooks/pre-commit" ] && ! grep -q "trellis-plus" "$d/.trellis/scripts/task.py" && ! grep -q "trellis-plus:begin:rules" "$d/AGENTS.md"; }
+check "update after plain apply (all options false) does NOT turn on --all" 0 - r_plain_apply "$TOOL"
+reverse_file "all-false manifest options stay false on update" trellis-plus.mjs 1 'if (!ALL && Object.keys(prev).length === 0)' 'if (!ALL && !Object.values(prev).some(Boolean))' r_plain_apply
 RQ="$WORK/r-nomani"; fresh "$RQ"
 check "no manifest -> applies the full set" 0 "no previous trellis-plus options recorded" ri $UPD "$RQ"
 [ -x "$RQ/.git/hooks/pre-commit" ] && ok "...hook installed" || bad "...hook installed"
 
-# --- offline: --trellis-pkg goes to npx
+# --- offline: --trellis-pkg goes to npx (resolved against caller cwd)
 RK="$WORK/r-pkg"; mkuse "$RK"; : > "$RLOG"
 check "--trellis-pkg <tgz> is used for the update" 0 "Updated:" ri $UPD "$RK" --trellis-pkg ./mindfoldhq-trellis-0.6.17.tgz
-grep -q "^npx -y -p ./mindfoldhq-trellis-0.6.17.tgz trellis update" "$RLOG" && ok "npx got the tarball spec" || { bad "npx got the tarball spec"; cat "$RLOG"; }
+grep -q "^npx -y -p $(pwd -P)/mindfoldhq-trellis-0.6.17.tgz trellis update" "$RLOG" && ok "npx got the resolved tarball path" || { bad "npx got the resolved tarball path"; cat "$RLOG"; }
+r_dry_migrate() { local d="$WORK/rdm-$RANDOM"; mkuse "$d"; echo "0.6.16" > "$d/.trellis/.version"; : > "$RLOG"; ri node "$TOOL/trellis-plus.mjs" update "$d" --dry-run >/dev/null 2>&1; grep -q "^trellis update --dry-run --migrate$" "$RLOG"; }
+check "update --dry-run on older project passes --migrate to preview" 0 - r_dry_migrate
+r_upd_allowver() { local d="$WORK/ruv-$RANDOM"; mkuse "$d"; echo "0.6.18" > "$d/.trellis/.version"; FAKE_TRELLIS_TO=0.6.18 ri node "$TOOL/trellis-plus.mjs" update "$d" --allow-downgrade --allow-version; }
+check "update prints the actual resulting Trellis version" 0 "Updated: Trellis 0\.6\.18 -> 0\.6\.18" r_upd_allowver
 
 # --- snapshots do not pile up: only the 3 newest are kept
 RS="$WORK/r-prune"; mkuse "$RS"
@@ -1931,12 +1986,14 @@ reverse_file "update defaults the rules on for an old manifest" trellis-plus.mjs
 fi
 
 if want S; then
-echo "== S. task flow record: task.json meta.plus_flow is written by the gates (tier, steps, current)"
+echo "== S. task flow record: task.json meta.plus_progress is written by the gates (tier, steps, current)"
 mkproj "$WORK/s"; cd "$W"
 flow_is() { python3 - "$W/$1/task.json" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf8"))
-f = d.get("meta", {}).get("plus_flow")
+m = d.get("meta", {})
+assert not isinstance(m.get("plus_flow"), dict), "legacy object plus_flow should have migrated to plus_progress"
+f = m.get("plus_progress")
 if not f: print("no flow"); sys.exit(0)
 assert "status" in d and "title" in d, "other task.json keys lost"
 print("tier=%s current=%s done=%s steps=%s" % (f["tier"], f["current"], ",".join(x["id"] for x in f["steps"] if x["state"] == "done"), ",".join(x["id"] for x in f["steps"])))
@@ -2005,10 +2062,25 @@ flow_start_bad() { local t; t="$(newtask "$W" "fm$RANDOM")"; $G tier "$t" M --re
 check "pre-start passes → 1.4 done, current 2.1" 0 "current=2.1 done=1.0,1.1,1.6,1.4 " flow_start_ok
 check "pre-start with unfilled templates fails → nothing beyond 1.0 is done" 0 "current=1.1 done=1.0 " flow_start_bad
 reverse "pre-start records 1.4" 1 'if (reps.every((r) => r.ok)) recordStep(taskDir, "1.4", true)' 'if (false) recordStep(taskDir, "1.4", true)' chk 0 "current=2.1 done=1.0,1.1,1.6,1.4 " flow_start_ok
+flow_start_l_std() { local t; t="$(mkplan "fls$RANDOM" L)"; $G pre-start "$t" >/dev/null 2>&1; flow_is "$t"; }
+flow_start_l_strict() { local t; t="$(mkplan "flx$RANDOM" L)"; $G lint-plan "$t" >/dev/null 2>&1; setgate designReview error; $G pre-start "$t" >/dev/null 2>&1; setgate designReview -; flow_is "$t"; }
+check "L: pre-start in standard profile (designReview=warn) allows start and marks 1.4 done" 0 "current=2.1 done=1.0,1.2,1.1,1.6,1.7,1.4 " flow_start_l_std
+check "L: pre-start with designReview=error blocks and keeps 1.7 todo" 0 "current=1.7 done=1.0,1.2,1.1,1.6 " flow_start_l_strict
+reverse "pre-start warn-mode allows 1.4 progress" 1 'if (g && !skipped(r) && !r.ok)' 'if (g && !skipped(r) && !passed(r))' chk 0 "current=2.1 done=1.0,1.2,1.1,1.6,1.7,1.4 " flow_start_l_std
+# legacy v3.1.0 meta.plus_flow object is migrated cleanly to meta.plus_progress
+TL_MIG="$(mk_m "fmig$RANDOM")"
+python3 - "$W/$TL_MIG/task.json" <<'PY'
+import json, sys
+f = sys.argv[1]; d = json.load(open(f, encoding="utf8"))
+d["meta"]["plus_flow"] = d["meta"].pop("plus_progress")
+json.dump(d, open(f, "w", encoding="utf8"), indent=2)
+PY
+$G align "$TL_MIG" >/dev/null 2>&1
+check "legacy object meta.plus_flow migrates to meta.plus_progress on gate run" 0 "tier=M current=1.6 done=1.0,1.1 " flow_is "$TL_MIG"
 # changing the tier keeps the progress that still applies
 flow_retier() { local t; t="$(mk_m "fn$RANDOM")"; $G align "$t" >/dev/null 2>&1; $G tier "$t" L --reason "x" >/dev/null 2>&1; flow_is "$t"; }
 check "M → L keeps the done steps and uses the L step list" 0 "tier=L current=1.2 done=1.0,1.1 steps=1.0,1.2,1.1,1.6,1.7,1.4,2.1,2.4,2.5,3.4$" flow_retier
-reverse "a tier change keeps the progress" 1 'if (o?.state === "done") return' 'if (false) return' chk 0 "done=1.0,1.1 " flow_retier
+reverse "a tier change keeps the progress" 1 '    if (o?.state === "done") return { id, name: FLOW_STEPS[id]' '    if (false) return { id, name: FLOW_STEPS[id]' chk 0 "done=1.0,1.1 " flow_retier
 fi
 
 if want T; then
@@ -2023,6 +2095,13 @@ r_only()  { local d; d="$(newproj)"; node "${!#}/trellis-plus.mjs" apply "$d" --
 r_none()  { local d; d="$(newproj)"; node "${!#}/trellis-plus.mjs" apply "$d" --git-hook >/dev/null 2>&1; ! grep -q "$RB" "$d/AGENTS.md"; }
 r_revert(){ local d; d="$(newproj)"; cp "$d/AGENTS.md" "$WORK/agents.orig2"; node "${!#}/trellis-plus.mjs" apply "$d" --all >/dev/null 2>&1; node "${!#}/trellis-plus.mjs" revert "$d" >/dev/null 2>&1; cmp -s "$d/AGENTS.md" "$WORK/agents.orig2"; }
 r_create(){ local d; d="$(newproj)"; rm -f "$d/AGENTS.md"; node "${!#}/trellis-plus.mjs" apply "$d" --all >/dev/null 2>&1; grep -q "$RB" "$d/AGENTS.md" && node "${!#}/trellis-plus.mjs" revert "$d" >/dev/null 2>&1 && [ ! -e "$d/AGENTS.md" ]; }
+r_create_idem(){ local d; d="$(newproj)"; rm -f "$d/AGENTS.md"; node "${!#}/trellis-plus.mjs" apply "$d" --all >/dev/null 2>&1; cp "$d/AGENTS.md" "$WORK/tci1"; node "${!#}/trellis-plus.mjs" apply "$d" --all >/dev/null 2>&1; cmp -s "$WORK/tci1" "$d/AGENTS.md" && ! head -1 "$d/AGENTS.md" | grep -qx ""; }
+r_crlf(){ local d; d="$(newproj)"; python3 -c 'import sys; p=sys.argv[1]; s=open(p,encoding="utf8").read().replace("\r\n","\n").replace("\n","\r\n"); open(p,"wb").write(s.encode("utf8"))' "$d/AGENTS.md"; cp "$d/AGENTS.md" "$WORK/tcrlf.orig"
+  node "${!#}/trellis-plus.mjs" apply "$d" --all >/dev/null 2>&1; cp "$d/AGENTS.md" "$WORK/tcrlf.1"
+  node "${!#}/trellis-plus.mjs" apply "$d" --all >/dev/null 2>&1
+  cmp -s "$WORK/tcrlf.1" "$d/AGENTS.md" && node "${!#}/trellis-plus.mjs" doctor "$d" >/dev/null 2>&1 && node "${!#}/trellis-plus.mjs" revert "$d" >/dev/null 2>&1 && cmp -s "$WORK/tcrlf.orig" "$d/AGENTS.md"; }
+r_impl_ref(){ local d; d="$(newproj)"; node "${!#}/trellis-plus.mjs" apply "$d" --all >/dev/null 2>&1
+  grep -q 'AGENTS\.md' "$d/.opencode/agents/trellis-implement.md" && grep -q 'Coding Rules (trellis-plus)' "$d/.opencode/agents/trellis-implement.md"; }
 r_doctor(){ local d; d="$(newproj)"; node "${!#}/trellis-plus.mjs" apply "$d" --all >/dev/null 2>&1
   python3 - "$d/AGENTS.md" <<'PY'
 import re, sys
@@ -2044,6 +2123,9 @@ check "--coding-rules alone writes only the rules" 0 - r_only "$TOOL"
 check "apply without --all / --coding-rules does not touch AGENTS.md" 0 - r_none "$TOOL"
 check "revert restores AGENTS.md byte for byte" 0 - r_revert "$TOOL"
 check "missing AGENTS.md is created, and removed again by revert" 0 - r_create "$TOOL"
+check "missing AGENTS.md: second apply --all is byte-identical (no extra blank line)" 0 - r_create_idem "$TOOL"
+check "CRLF AGENTS.md: idempotent apply, doctor passes, byte-exact revert" 0 - r_crlf "$TOOL"
+check "trellis-implement patch instructs sub-agent to follow AGENTS.md coding rules" 0 - r_impl_ref "$TOOL"
 check "doctor reports a missing coding-rules block" 0 - r_doctor "$TOOL"
 check "doctor --fix puts the block back" 0 - r_fix "$TOOL"
 check "the rules: 6 numbered rules, boundary validation, sub-agent case, no extra process layers" 0 - r_text "$TOOL"
@@ -2051,6 +2133,7 @@ reverse_file "apply --all writes the rules" trellis-plus.mjs 1 'codingRules: !NO
 reverse_file "writing the rules twice does not duplicate" trellis-plus.mjs 1 '  if (RULES_RE.test(t)) {
     const nt' '  if (false) {
     const nt' r_idem
+reverse_file "missing AGENTS.md stays byte-identical on re-apply" trellis-plus.mjs 1 '(offset === 0 ? body : nl + body)' 'nl + body' r_create_idem
 reverse_file "--no-coding-rules is honoured" trellis-plus.mjs 1 'codingRules: !NO_RULES && (' 'codingRules: (' r_off
 reverse_file "--coding-rules alone" trellis-plus.mjs 1 'flag("coding-rules") ||' 'false ||' r_only
 reverse_file "revert removes the block" trellis-plus.mjs 1 'unpatchRules(m0); ' '' r_revert
@@ -2058,6 +2141,7 @@ reverse_file "revert deletes an AGENTS.md that trellis-plus created" trellis-plu
 reverse_file "doctor checks the block" trellis-plus.mjs 1 'if (o.codingRules && !rulesPatched())' 'if (false)' r_doctor
 reverse_file "the rules text keeps the boundary-validation qualifier" assets/patches/agents-md-rules.md 1 'validate only at system boundaries (user input, external calls)' 'never validate' r_text
 reverse_file "the rules text covers the sub-agent case" assets/patches/agents-md-rules.md 1 'If you cannot ask (e.g. you are a sub-agent), pick the simplest reading and note it in your report.' '' r_text
+reverse_file "agent-implement references AGENTS.md coding rules" assets/patches/agent-implement.md 1 'Coding Rules (trellis-plus)' 'Other' r_impl_ref
 fi
 
 if want U; then
@@ -2067,6 +2151,15 @@ startt() { ( cd "$W" && TRELLIS_PLUS_SKIP_GATE=1 python3 .trellis/scripts/task.p
 TA="$(mkplan fu-a M)"; $G align "$TA" >/dev/null 2>&1
 TB="$(newtask "$W" fu-b)"; $G tier "$TB" S --reason "regression: status S" >/dev/null 2>&1
 TC="$(newtask "$W" fu-c)"
+TBF="$(newtask "$W" fu-bf)"; $G flow "$TBF" bugfix --from "$TA" >/dev/null 2>&1
+TCHD="$( ( cd "$W" && python3 .trellis/scripts/task.py create "child" --slug fu-chd --description "child task" --parent "$(basename "$TA")" >/dev/null 2>&1 ); ls -d "$W/.trellis/tasks/"*-fu-chd | sed "s#^$W/##" )"
+TLEG="$(newtask "$W" fu-leg)"
+python3 - "$W/$TLEG/task.json" <<'PY'
+import json, sys
+f = sys.argv[1]; d = json.load(open(f, encoding="utf8"))
+d["meta"] = {"plus_tier": "S", "plus_flow": {"tier": "S", "steps": [{"id": "1.0", "name": "定级", "state": "done"}, {"id": "1.1", "name": "澄清与对齐", "state": "todo"}], "current": "1.1"}}
+json.dump(d, open(f, "w", encoding="utf8"), indent=2)
+PY
 startt "$TA"   # `task.py create` makes the new task the session task: make TA the current one again
 st() { node "${!#}/trellis-plus.mjs" status "$U" "${@:1:$#-1}"; }
 st_default() { local o; o="$(node "${!#}/trellis-plus.mjs" status "$U" 2>&1)"; echo "$o" | grep -q "fu-a" && ! echo "$o" | grep -q "fu-b" && ! echo "$o" | grep -q "fu-c"; }
@@ -2107,6 +2200,12 @@ echo "{ broken" > "$W/$TC/task.json"
 st_invalid() { node "${!#}/trellis-plus.mjs" status "$U" --all 2>&1 | grep -q "invalid task.json"; }
 check "--all: a broken task.json is reported, not fatal" 0 - st_invalid "$TOOL"
 echo '{"title":"x","status":"planning"}' > "$W/$TC/task.json"
+st_bugfix() { local o; o="$(node "${!#}/trellis-plus.mjs" status "$U" --all 2>&1 | grep -A3 "fu-bf")"; echo "$o" | grep -q "flow bugfix (from .*fu-a)" && echo "$o" | grep -q "next: 1.6" && ! echo "$o" | grep -qE "tier not set|choose the tier first"; }
+st_legacy() { node "${!#}/trellis-plus.mjs" status "$U" --all 2>&1 | grep -A3 "fu-leg" | grep -qF '[█░] 1/2   next: 1.1'; }
+st_child()  { node "${!#}/trellis-plus.mjs" status "$U" --all 2>&1 | grep -E "fu-chd" | grep -q "tier M (inherited)"; }
+check "bugfix task in status shows flow bugfix and bugfix progress (no tier prompt)" 0 - st_bugfix "$TOOL"
+check "legacy v3.1.0 meta.plus_flow object is still read by status" 0 - st_legacy "$TOOL"
+check "child feature task inherits parent tier in status" 0 - st_child "$TOOL"
 reverse_file "default lists only active tasks" trellis-plus.mjs 1 '!(data.status === "in_progress" || name === current)' 'false' st_default
 reverse_file "the bootstrap task is skipped" trellis-plus.mjs 1 '/^00-bootstrap/.test(name) || ' '' st_bootstrap
 reverse_file "progress bar" trellis-plus.mjs 1 '"█".repeat(done)' '"░".repeat(done)' st_progress
@@ -2115,6 +2214,8 @@ reverse_file "--all lists every task" trellis-plus.mjs 1 'const all = flag("all"
 reverse_file "--json output" trellis-plus.mjs 1 'if (flag("json"))' 'if (false)' st_json
 reverse_file "the suggestion is shown" trellis-plus.mjs 1 '${v.suggested ? ' '${false ? ' st_suggest
 reverse_file "a completed task is all done" trellis-plus.mjs 1 'finished || x.state === "done"' 'x.state === "done"' st_done
+reverse_file "status recognises bugfix flow" trellis-plus.mjs 1 'const isBugfix = m.plus_flow === "bugfix"' 'const isBugfix = false' st_bugfix
+reverse_file "status inherits parent tier for child tasks" trellis-plus.mjs 1 'allData?.get(data.parent)?.meta?.plus_tier' 'null' st_child
 fi
 
 
@@ -2223,15 +2324,17 @@ check "an unknown flow value is a usage error" 2 "flow must be bugfix or feature
 check "flow feature clears both keys again" 0 "flow feature set" $G flow "$TF" feature
 check "...(meta has neither key)" 0 "meta ok: None None" flow_meta "$TF" - -
 check "flow bugfix without --from is allowed (no source)" 0 "flow bugfix set" $G flow "$TF" bugfix
-# flow bugfix clears plus_tier; cmdTier refuses setting S/M/L on a bugfix task
-TTIER="$(newtask "$W" bft)"; $G tier "$TTIER" S --reason "initially small" >/dev/null 2>&1
+# flow bugfix clears plus_tier (and suggested/override); cmdTier refuses setting S/M/L on a bugfix task
+TTIER="$(newtask "$W" bft)"; echo "// x" >> src/main/java/com/acme/OrderService.java; $G tier "$TTIER" S --reason "initially small" >/dev/null 2>&1; git checkout -q -- .
 check "flow bugfix clears an existing plus_tier" 0 "flow bugfix set" $G flow "$TTIER" bugfix
 python3 - "$W/$TTIER/task.json" <<'PYS'
 import json, sys
 m = json.load(open(sys.argv[1], encoding="utf8")).get("meta", {})
 assert "plus_tier" not in m and "plus_tier_reason" not in m, m
+assert "plus_tier_suggested" not in m and "plus_tier_override" not in m, m
+assert m.get("plus_progress", {}).get("flow") == "bugfix", m
 PYS
-[ $? -eq 0 ] && ok "...meta.plus_tier and plus_tier_reason are removed" || bad "...meta.plus_tier and plus_tier_reason are removed"
+[ $? -eq 0 ] && ok "...meta.plus_tier, reason, suggested, override removed and bugfix plus_progress initialized" || bad "...meta.plus_tier, reason, suggested, override removed and bugfix plus_progress initialized"
 reverse "flow bugfix clears plus_tier" 1 '    delete meta.plus_tier
     delete meta.plus_tier_reason' '    /* kept */' chk 0 - bash -c "cd '$W' && t=\$(ls -d .trellis/tasks/*-bft | head -1) && node .trellis/plus/gate.mjs flow \"\$t\" feature >/dev/null && node .trellis/plus/gate.mjs tier \"\$t\" S --reason 'small task' >/dev/null && node .trellis/plus/gate.mjs flow \"\$t\" bugfix >/dev/null && python3 -c \"import json,sys; m=json.load(open('\$t/task.json')).get('meta',{}); sys.exit(0 if 'plus_tier' not in m else 1)\""
 check "tier query on a bugfix task says no tier applies" 0 "flow bugfix uses no S/M/L tier" $G tier "$TTIER"
@@ -2243,7 +2346,32 @@ reverse "cmdTier refuses bugfix tasks" 1 'if (taskFlow(taskDir).bugfix) {
 reverse "flow is stored in meta" 1 '    meta.plus_flow = "bugfix"' '    meta.plus_flow = "feature"' chk 0 "^flow: bugfix$" bash -c "$G flow '$TF' bugfix >/dev/null; $G flow '$TF'"
 reverse "--from must name an existing task" 1 'if (!sd) fail2(' 'if (false) fail2(' chk 2 "task not found: nope" $G flow "$TF" bugfix --from nope
 reverse "--from cannot be the task itself" 1 'if (resolve(sd) === resolve(taskDir)) fail2(' 'if (false) fail2(' chk 2 "cannot be the task itself" $G flow "$TF" bugfix --from "$TF"
-reverse "flow feature clears the source" 1 '} else { delete meta.plus_flow; delete meta.plus_bug_source }' '} else { /* kept */ }' chk 0 "meta ok: None None" bash -c "cd '$W' && node .trellis/plus/gate.mjs flow '$TF' bugfix --from '$SRC' >/dev/null && node .trellis/plus/gate.mjs flow '$TF' feature >/dev/null && python3 -c \"import json,sys; m=json.load(open('$W/$TF/task.json')).get('meta',{}); assert 'plus_flow' not in m and 'plus_bug_source' not in m; print('meta ok: None None')\""
+reverse "flow feature clears the source" 1 '} else { delete meta.plus_flow; delete meta.plus_bug_source; if (meta.plus_progress?.flow === "bugfix") delete meta.plus_progress }' '} else { /* kept */ }' chk 0 "meta ok: None None" bash -c "cd '$W' && node .trellis/plus/gate.mjs flow '$TF' bugfix --from '$SRC' >/dev/null && node .trellis/plus/gate.mjs flow '$TF' feature >/dev/null && python3 -c \"import json,sys; m=json.load(open('$W/$TF/task.json')).get('meta',{}); assert 'plus_flow' not in m and 'plus_bug_source' not in m and 'plus_progress' not in m; print('meta ok: None None')\""
+# flow feature must NOT erase feature progress; child bugfix under tiered parent must keep plus_flow=bugfix across all gates
+TFEAT_KEEP="$(newtask "$W" bfkeep)"; $G tier "$TFEAT_KEEP" M --reason "keep feature progress" >/dev/null 2>&1
+$G flow "$TFEAT_KEEP" feature >/dev/null 2>&1
+feat_prog_kept() { python3 -c "import json; m=json.load(open('$W/$TFEAT_KEEP/task.json')).get('meta',{}); sys.exit(0 if m.get('plus_progress',{}).get('tier')=='M' else 1)" ; }
+python3 -c "import json,sys; m=json.load(open('$W/$TFEAT_KEEP/task.json')).get('meta',{}); assert m.get('plus_progress',{}).get('tier')=='M', m" && ok "flow feature preserves existing feature plus_progress" || bad "flow feature preserves existing feature plus_progress"
+reverse "flow feature preserves feature progress" 1 'if (meta.plus_progress?.flow === "bugfix") delete meta.plus_progress' 'delete meta.plus_progress' chk 0 - bash -c "cd '$W' && t=\$(ls -d .trellis/tasks/*-bfkeep | head -1) && node .trellis/plus/gate.mjs tier \"\$t\" M --reason 'keep feature progress' >/dev/null && node .trellis/plus/gate.mjs flow \"\$t\" feature >/dev/null && python3 -c \"import json,sys; m=json.load(open('\$t/task.json')).get('meta',{}); sys.exit(0 if m.get('plus_progress',{}).get('tier')=='M' else 1)\""
+TCHI_BF="$( ( cd "$W" && python3 .trellis/scripts/task.py create "child bug" --slug bchi --description "child bug" --parent "$(basename "$SRC")" >/dev/null 2>&1 ); ls -d "$W/.trellis/tasks/"*-bchi | sed "s#^$W/##" )"
+$G flow "$TCHI_BF" bugfix >/dev/null 2>&1; bugdoc "$TCHI_BF"
+child_bf_safe() { local t="$1"; $G anchors "$t" >/dev/null 2>&1; $G bug-plan "$t" >/dev/null 2>&1; $G pre-start "$t" >/dev/null 2>&1; python3 - "$W/$t/task.json" <<'PYS'
+import json, sys
+m = json.load(open(sys.argv[1], encoding="utf8")).get("meta", {})
+assert m.get("plus_flow") == "bugfix", m
+p = m.get("plus_progress", {})
+assert p.get("flow") == "bugfix" and p.get("current") == "2.1", p
+done = [x["id"] for x in p["steps"] if x["state"] == "done"]
+assert done == ["1.0", "1.6", "1.4"], done
+PYS
+}
+check "child bugfix under tiered parent keeps meta.plus_flow=bugfix and advances bugfix progress" 0 - child_bf_safe "$TCHI_BF"
+reverse "recordStep handles bugfix separately from inherited parent tier" 1 'if (fl.bugfix) {' 'if (false) {' chk 0 - child_bf_safe "$TCHI_BF"
+# lint-plan on a bugfix task must NOT mark bugfix 1.6 done
+TBF_LP="$(newtask "$W" bflp)"; $G flow "$TBF_LP" bugfix >/dev/null 2>&1
+$G lint-plan "$TBF_LP" >/dev/null 2>&1
+python3 -c "import json; p=json.load(open('$W/$TBF_LP/task.json'))['meta']['plus_progress']; assert p['current']=='1.6', p" && ok "lint-plan on bugfix does not falsely mark 1.6 done" || bad "lint-plan on bugfix does not falsely mark 1.6 done"
+reverse "feature-only gate commands do not advance bugfix progress" 1 'if (taskFlow(taskDir).bugfix ? FEATURE_ONLY_FLOW_CMDS.has(cmd) : BUGFIX_ONLY_FLOW_CMDS.has(cmd)) return' '' chk 0 - bash -c "cd '$W' && t=\$(ls -d .trellis/tasks/*-bflp | head -1) && node .trellis/plus/gate.mjs flow \"\$t\" feature >/dev/null && node .trellis/plus/gate.mjs flow \"\$t\" bugfix >/dev/null && node .trellis/plus/gate.mjs lint-plan \"\$t\" >/dev/null && python3 -c \"import json,sys; p=json.load(open('\$t/task.json'))['meta']['plus_progress']; sys.exit(0 if p['current']=='1.6' else 1)\""
 
 # ---------------- S2. seed in the bugfix flow ----------------
 TS="$(newtask "$W" bf2)"; $G flow "$TS" bugfix --from "$SRC" >/dev/null 2>&1
@@ -2602,6 +2730,14 @@ reverse "gates.bugfix=warn downgrades" 1 'const applied = applyMode(r.rep, cfg, 
 setbf gates.bugfix '"off"'
 run $G test --task "$TI"; hasnt "gates.bugfix=off: bug-verify is not run" "bug-verify"; exit_is "...and the test gate passes" 0
 reverse "gates.bugfix=off skips bug-verify" 1 'gateMode(cfg, "bugfix") === "off") return' 'false) return' chk 0 - bash -c "! node '$W/.trellis/plus/gate.mjs' test --task '$TI' 2>&1 | grep -q 'bug-verify'"
+cfgreset
+# bugfix test --run with gates.test=off still records 2.4 in meta.plus_progress when bug-verify runs
+T24="$(mkbug b24)"; bugdoc_util "$T24"; sreset
+echo "// fix" >> src/main/java/com/acme/StringUtil.java
+printf 'package com.acme;\nimport org.junit.jupiter.api.Test;\nclass StringUtilTest {\n @Test void trim_ok() {}\n @Test void trim_blank_returnsEmpty() {}\n}\n' > src/test/java/com/acme/StringUtilTest.java
+setcfg '{"gates":{"test":"off"}}'
+check "bugfix test --run with gates.test=off still records 2.4 progress" 0 "ok  StringUtilTest#trim_blank_returnsEmpty" $G test --task "$T24" --run
+python3 -c "import json; p=json.load(open('$W/$T24/task.json'))['meta']['plus_progress']; assert p['current']=='2.5' and any(s['id']=='2.4' and s['state']=='done' for s in p['steps']), p" && ok "...2.4 is done and current=2.5" || bad "...2.4 is done and current=2.5"
 cfgreset
 check "gate bug-plan / bug-verify under gates.bugfix=off are skipped" 0 "skipped: bugfix is off" bash -c "cd '$W' && python3 - <<'PYC'
 import json

@@ -7,7 +7,7 @@
 [![npm](https://img.shields.io/npm/v/@luke8050/trellis-plus?color=blue)](https://www.npmjs.com/package/@luke8050/trellis-plus)
 [![node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)](https://nodejs.org)
 [![license](https://img.shields.io/badge/license-MIT-blue)](#license)
-[![tests](https://img.shields.io/badge/regression-819%20assertions-success)](./trellis-plus/test-harness)
+[![tests](https://img.shields.io/badge/regression-1067%20assertions-success)](./trellis-plus/test-harness)
 
 **Trellis** (`trellis init`, OpenCode platform) owns the task → plan → implement → check → commit skeleton. trellis-plus adds four things on top of it, at almost no token cost — every check is a Node script running locally, no model call involved.
 
@@ -58,8 +58,8 @@ Target environment: **Java 8 + Maven multi-module + JUnit5 + Mockito**. Zero run
 
 ### Prerequisites
 
-- The project has run `trellis init --opencode` (Trellis 0.6.17), is a git repository, and contains `.trellis/` and `.opencode/`
-- Node ≥ 18, python3, git
+- A git repository (for a new project `install --git-init` initializes it; for step-by-step `apply`, the project must already have run `trellis init --opencode` with `.trellis/` and `.opencode/`)
+- Node ≥ 18, python3 ≥ 3.9, git
 - Optional: `ocr` (open-code-review), Maven, the `/grill-me` clarification skill (skipped when absent — the installer does not check for it)
 
 ### Install
@@ -75,7 +75,7 @@ npx @luke8050/trellis-plus install <project> --dry-run     # print the plan only
 |---|---|
 | `-u, --user <name>` | developer name for `trellis init`; defaults to `$TRELLIS_DEVELOPER`, then `git config user.name` |
 | `--allow-version` | an existing project whose Trellis is not 0.6.17 is **refused** by default (patch anchors depend on upstream text); this forces an attempt |
-| `--trellis-pkg <spec>` | intranet / offline: use a local tgz or private-registry package instead of `@mindfoldhq/trellis@0.6.17` (e.g. `./mindfoldhq-trellis-0.6.17.tgz`, made with `npm pack` on a connected machine) |
+| `--trellis-pkg <spec>` | intranet / offline: use a local tgz or private-registry package instead of `@mindfoldhq/trellis@0.6.17` (e.g. `./mindfoldhq-trellis-0.6.17.tgz`, made with `npm pack` on a connected machine; relative paths resolve against caller cwd) |
 | `--git-init` | `git init` first if the directory is not a repo (otherwise the pre-commit hook is skipped, with a notice) |
 | `--dry-run` | print the plan only |
 
@@ -126,8 +126,8 @@ npx @luke8050/trellis-plus apply <project> --dry-run
 
 ### What gets installed
 
-- New files: `.trellis/plus/{gate.mjs,plus.config.json,templates/}`, `.trellis/spec/guides/`, `.opencode/agents/plus-design-reviewer.md`, `.opencode/skills/plus-{draft,test-gate,ocr-review}/`, `.opencode/commands/plus-grill-design.md`
-- Patched: `workflow.md` (block-level insertion), `task.py` (gate before `start`), `trellis-context.js`, `trellis-implement.md` / `trellis-check.md`, `.git/hooks/pre-commit`
+- New files: `.trellis/plus/{gate.mjs,plus.config.json,templates/}`, `.trellis/spec/guides/`, `.opencode/agents/plus-design-reviewer.md`, `.opencode/skills/plus-{draft,test-gate,ocr-review,bugfix}/`, `.opencode/commands/plus-grill-design.md`
+- Patched: `workflow.md` (block-level insertion), `task.py` (gate before `start`), `trellis-context.js`, `trellis-implement.md` (guides reading root `AGENTS.md` coding rules) / `trellis-check.md`, `AGENTS.md` (coding rules block), `.git/hooks/pre-commit`
 - Commit the new files under `.trellis/plus/` and `.opencode/` — teammates do not need the tool, they just run `node .trellis/plus/gate.mjs …`
 
 ## Commands
@@ -137,6 +137,7 @@ npx @luke8050/trellis-plus apply <project> --dry-run
 | `install [<project>] [-u <name>] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]` | **One command**: pinned Trellis 0.6.17 `init --opencode` + `apply --all` + `doctor` (see Install above) |
 | `update [<project>] [--dry-run] [--allow-version] [--allow-downgrade] [--trellis-pkg <spec>]` | **Upgrade an installed project**: pinned `trellis update --force` + `apply` with your previous options + `doctor`; `spec/ tasks/ workspace/ .developer config.yaml` are kept byte for byte (see Upgrade above) |
 | `apply <project> [--dry-run] [--all] [--force]` | Install / upgrade. Idempotent; on upgrade it removes files an older version installed that the current one no longer ships (locally edited files are kept with a warning) |
+| `status [<project>] [--all] [--json]` | Show workflow progress of active tasks (reads `task.json` `meta.plus_progress`, supports feature and bugfix flows and inherited child tiers) |
 | `doctor <project> [--fix]` | Health check: files present, patches still intact after `trellis update`, config valid. **Run it after every `trellis update`** |
 | `revert <project> [--purge]` | Revert every patch; `--purge` also deletes the files the tool installed |
 
@@ -196,18 +197,20 @@ node .trellis/plus/gate.mjs <command> [task]
 
 | Command | What it does |
 |---|---|
-| `tier <task> [S\|M\|L] [--reason]` | Show / set the tier; S and M require a reason; **the human's choice is final**: a working tree beyond the suggested size only produces a warning, and the suggested tier is recorded in `meta.plus_tier_suggested` / `plus_tier_override` |
+| `tier <task> [S\|M\|L] [--reason]` | Show / set the tier; S and M require a reason; **the human's choice is final**: a working tree or plan (`lint-plan` / `test`) beyond the suggested size only produces a warning, and the suggested tier is recorded in `meta.plus_tier_suggested` / `plus_tier_override` |
 | `seed <task>` | Generate the document templates for the tier (replaces the `TBD` skeleton Trellis ships) |
 | `align <task>` | `prd.md`: alignment status, no open questions, non-empty decision log, requirement ids `R<n>` |
-| `anchors <task>` | Verify that every `file:line#symbol` anchor in `design.md` / `implement.md` / `code-map.md` really exists |
+| `anchors <task>` | Verify that every `file:line#symbol` anchor in `design.md` / `implement.md` / `code-map.md` (or `bugfix.md`) really exists |
 | `lint-plan <task>` | Size caps, placeholders, anchors, required sections, requirement coverage matrix, impact analysis (≥ 5 references must be flagged high-risk), test matrix |
+| `flow <task> [bugfix\|feature] [--from]` | Show / set the flow; bugfix flow has no S/M/L tier, no `prd.md`, and skips `align` |
+| `bug-plan <task>` / `bug-verify [--base] [--staged]` | bugfix flow: pre-start checks on `bugfix.md` / scope lock, regression tests with before-fix evidence, and risk signals (merged into `test` & `pre-commit`) |
 | `design-review <task>` | L tier: the `阻塞：N` header must match the table, and every blocker needs an accept / reject entry in the resolution file (a reject needs evidence) |
 | `test [--run] [--base] [--staged]` | Unit-test gate; `--run` executes Maven per module |
 | `ocr [--run] [--inspect] [--force --reason]` | OCR and triage; staleness is measured against the newer of the report and its triage |
 | `pre-commit [--hook]` | test + ocr; `--hook` only looks at staged files |
 | `gates` / `matrix` / `usage` / `status` | Current switches, coverage matrix, token usage per phase, next step (all zero-token) |
 
-**Progress record and viewer**: every gate writes its pass/fail into `task.json` `meta.plus_flow` (tier, all steps, done/todo per step, current step). View it with `node trellis-plus.mjs status [<project>] [--all] [--json]` — by default the `in_progress` tasks and the session task, with a progress bar and ✔ ▶ ○ per step; `--all` lists every task; `--json` is for scripts.
+**Progress record and viewer**: every gate writes its pass/fail into `task.json` `meta.plus_progress` (compatible with legacy `meta.plus_flow` objects; records flow/tier, all steps, done/todo per step, current step). View it with `node trellis-plus.mjs status [<project>] [--all] [--json]` — by default the `in_progress` tasks and the session task, with a progress bar and ✔ ▶ ○ per step; `--all` lists every task; `--json` is for scripts.
 
 Task selection order: `--task` > `TRELLIS_PLUS_TASK` > session task > the only in-progress task; when several qualify and nothing disambiguates, it does not guess — the CLI errors out and the hook downgrades to a warning. Global bypass: `TRELLIS_PLUS_SKIP_GATE=1`.
 
@@ -220,12 +223,13 @@ Task selection order: `--task` > `TRELLIS_PLUS_TASK` > session task > the only i
 | `profile` | `strict` / `standard` (default) / `light` |
 | `gates.<name>` | Per-gate override: `error` blocks / `warn` warns / `off` disables; an invalid value makes every gate command exit 2 instead of silently passing |
 | `limits` | Document size caps (prd 10 KB, design 12 KB for M / 30 KB for L, implement 20 KB, 60 KB combined) |
-| `tiers.maxClassesM` | How many Services / Controllers an M-tier change may touch |
+| `tiers.maxClassesM` | Suggested max Services / Controllers an M-tier change may touch (shared by bugfix flow) |
+| `bugfix.*` | `scopeLock` (`confirm` default: blocks unlisted edits until confirmed in section 8 or added to section 4 / `error` strict section 4 only / `off`), `warnFiles` (5), `warnLines` (200); switch `gates.bugfix` |
 | `testGate.*` | `methodLevel` (`warn` / `error` / `off`), `runCommand` / `runCommandRoot`, include and exclude globs |
 | `ocr.*` | `mode` (`auto` / `cli` / `delegate`), `maxRerun`, `blockingSeverities` |
 | `hook.runTests` | Whether the hook really runs Maven (by default it is static checks only) |
 
-Under `standard`, `designReview` and `hook` warn (the git hook only prints, it does not stop the commit) and `manifests` is off; everything else blocks. To make the hook block use `"gates": {"hook": "error"}` or `profile: strict`. `node .trellis/plus/gate.mjs gates` prints the effective values.
+Under `standard`, `designReview` warns and `manifests` is off; everything else (including `hook` and `bugfix`) blocks by default (`light` downgrades `hook` and `bugfix` to `warn`). To make the hook warn-only use `"gates": {"hook": "warn"}` or `profile: light`. `node .trellis/plus/gate.mjs gates` prints the effective values.
 
 ## Repository layout
 
@@ -237,15 +241,16 @@ Under `standard`, `designReview` and `hook` warn (the git hook only prints, it d
 ## Development and tests
 
 ```bash
+# Generate upstream BASE in an empty directory first (the repo does not bundle upstream artifacts; remove its .git)
+mkdir -p /tmp/trellis-base && (cd /tmp/trellis-base && npx -y -p @mindfoldhq/trellis@0.6.17 trellis init --opencode -u regression -y && rm -rf .git)
 cd trellis-plus
-TRELLIS_DEVELOPER=<any-name> BASE=../trellis-opencode bash test-harness/run-regression.sh
+TRELLIS_DEVELOPER=<any-name> BASE=/tmp/trellis-base bash test-harness/run-regression.sh
 ```
 
 - bash is required; the exit code equals the number of failed assertions.
 - The suite uses a fake `ocr`, a fake `mvn` and fixtures throughout — no network.
 - Every gate rule has a positive case, a negative case and a **reverse control**: the rule's logic is temporarily broken and the very same assertion must fail. A rule that survives its own mutation means the test is fake.
-- Result (Linux / GNU coreutils): **819 passed / 0 failed / 1 skipped** (the skipped one is the v1.1 → v2 upgrade case, which needs `V11_TOOL`).
-- macOS/BSD works too (`sed -i` / `touch -d` were replaced with portable calls): **819 passed / 0 failed / 1 skipped** measured there.
+- Result (measured on macOS; portable across Linux / GNU coreutils and macOS/BSD): **1067 passed / 0 failed / 1 skipped** (the skipped one is the v1.1 → v2 upgrade case, which needs `V11_TOOL`).
 
 To release a new version, change `version` in `package.json` and nothing else — the installer reads it from there and writes it into each project's `plus.config.json`; there is no second hard-coded version in the repository.
 

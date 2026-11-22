@@ -7,7 +7,9 @@
 
 > **【2026-11-14 更新】** 版本现为 **3.0.0**：新增 `install`（一条命令装固定版本 Trellis 0.6.17 + trellis-plus）与 `update`（升级已装项目并保留使用痕迹）。最新状态、设计决策与“哪些文件 AI 可忽略”见文末「v3.0.0 会话」。回归现为 728 通过 / 0 失败 / 1 跳过。
 
-> **【2026-11-14 再更新】** 版本现为 **3.1.0**（级别以人为准、task.json 流程记录与 `status` 命令、AGENTS.md 编码规范、hook 默认 warn；见文末「v3.1.0 会话」，回归 819 通过 / 0 失败 / 1 跳过）。
+> **【2026-11-14 再更新】** 版本曾升至 **3.1.0**（级别以人为准、task.json 流程记录与 `status` 命令、AGENTS.md 编码规范；见文末「v3.1.0 会话」，回归 819 通过 / 0 失败 / 1 跳过）。
+
+> **【2026-11-22 更新】** `package.json` 版本号对齐为 **3.2.0**（含 bugfix 流程与 P0–P2 跨版本收口修复：进度字段迁至 `meta.plus_progress` 解决与 `meta.plus_flow` 冲突、`trellis-implement` 补丁引导读取根 `AGENTS.md` 编码规范、`standard` 档 `hook` 恢复为 `error` 阻断；见文末「2026-11-22 P0–P2 修复」，回归 **1067 通过 / 0 失败 / 1 跳过**）。
 
 ## 0. 30 秒摘要
 
@@ -486,8 +488,8 @@ OCR：`ocrGate`、`extractFindings`、`parseTriage`、`matchEntry`、`hasCodeEvi
 - 新文件：`assets/plus/templates/bugfix.md`、`assets/skills/plus-bugfix/SKILL.md`；改动：`gate.mjs`（+≈630 行，现 1971 行）、`assets/workflow/index.md`（+1 条）、`trellis-plus.mjs`（planning 面包屑 392 字符，仍含 1.6/1.7）、`plus.config.json`（`bugfix` 键）。安装器自动遍历 assets，无需改文件清单。
 
 ### 验证（实际执行）
-- 全量回归：`BASE=/tmp/base/trellis-opencode bash test-harness/run-regression.sh` → **901 通过 / 0 失败 / 1 跳过**（原 728；新增 S 组 173 条）。跳过项仍是 v1.1→v2 升级用例。
-- S 组可单独跑：`ONLY=S`。每条规则有正例、反例、反向对照（`reverse` 临时破坏 gate.mjs 后断言必须失败，恢复后再通过）。
+- 全量回归：`BASE=/tmp/base/trellis-opencode bash test-harness/run-regression.sh` → **901 通过 / 0 失败 / 1 跳过**（原 728；合入 `main` 后 bugfix 组编号为 **V 组**，原分叉笔记中的 S 组已对应调整）。跳过项仍是 v1.1→v2 升级用例。
+- V 组（原记录作 S 组）可单独跑：`ONLY=V`。每条规则有正例、反例、反向对照（`reverse` 临时破坏 gate.mjs 后断言必须失败，恢复后再通过）。
 - 既有断言随 bugfix 门禁调整：`gates` 数量 standard 5→6、strict 7→8；两处 `reverse` 锚点（`--base is honoured`、`test gate honours warn`）因新代码插入而更新，**控制项未删**。
 - 源码 sha256 前 16 位：trellis-plus.mjs `57a8024ace73c5b5`、run-regression.sh `4eef68359dc64a95`、gate.mjs `236b4c37c4731048`、templates/bugfix.md `e1856b507aa89854`、plus-bugfix/SKILL.md `c3860562ba59c41a`。
 - 回归写法提醒：S 组里 `grep` 的 `WARN`/`FAIL` 后是**两个空格**，用 `WARN +`；`setcfg` 定义在 N 组，S 组里有兜底定义；`sreset`（`git checkout -- .`）会还原 `plus.config.json`，配置要在它之后设置。
@@ -507,3 +509,21 @@ OCR：`ocrGate`、`extractFindings`、`parseTriage`、`matchEntry`、`hasCodeEvi
 - **P1-5 规模与高风险前置 + 复杂缺陷升级通道**：抽取 `checkBugfixScaleAndRisk`，在 `bug-plan`（基于第 4 节）与 `bug-verify`（基于 diff，含跨模块非 Service 代码）同步检查；超过 3 个 Service/Controller 或跨模块时，除拆任务或转 `flow feature` + L 级外，允许在 `7 高风险处置` 写明回滚/兼容方案并附 `用户确认：<姓名/日期>` 升级留在 bugfix 流程。
 - **P1-6 范围锁 `confirm` 改为未确认即阻断**：`bugfix.scopeLock="confirm"`（默认）对未在 `8 范围确认`（含 `用户确认`）或 `4 允许改动文件` 中声明的改动返回退出码 1，避免 AI 忽略 `WARN`；`error` 为严格模式（仅认第 4 节，忽略第 8 节）；`off` 关闭。
 - **验证**：全量回归 `PATH="/usr/bin:$PATH" BASE=/tmp/base/trellis-opencode bash trellis-plus/test-harness/run-regression.sh` → **938 通过 / 0 失败 / 1 跳过**（较 901 新增 37 条正向/反向对照，控制项未删）。源码 sha256 前 16 位：`trellis-plus.mjs` `07269b20bd46ffb1`、`run-regression.sh` `bc3afccc64c56179`、`gate.mjs` `c81f96b9392abc8c`（2042 行）、`templates/bugfix.md` `45ccd7391283b37b`、`plus-bugfix/SKILL.md` `c43faf3001f229af`。
+
+### 2026-11-22 P0–P2 修复与编码规范子 agent 引导
+按审计结论依次完成 P0 / P1 / P2 修复：
+- **P0 — `meta.plus_flow` 冲突拆分与 bugfix 进度/status 适配**：
+  - 进度记录字段由 `meta.plus_flow` 迁至 `meta.plus_progress`（`gate.mjs` `readProgress` 与 `trellis-plus.mjs` `taskView` 仍兼容读取旧 v3.1.0 对象并在下次写入时迁移删除旧键），`meta.plus_flow="bugfix"` 专表流程类型。
+  - `FLOW_BUGFIX` 定义 7 步（`1.0/1.6/1.4/2.1/2.4/2.5/3.4`）；`recordStep` 先判 `taskFlow(taskDir).bugfix` 再独立分支（不调 `taskTier` 避免父任务 tier 污染）；`recordFlow` 拦截跨流程命令误写并修复 `test --run` 在 `gates.test=off` 时漏记 bugfix `2.4`；`cmdFlow bugfix` 补充清除 `plus_tier_suggested`/`plus_tier_override` 并初始化 bugfix 进度，`flow feature` 仅删除 `flow === "bugfix"` 的进度。
+  - `trellis-plus status` 正确渲染 `flow bugfix (from ...)`、兼容旧对象 `meta.plus_flow` 并支持子任务继承父级 tier（`tier M (inherited)`）。
+- **P1 — 功能/提示词与开关修复**：
+  - `trellis-plus.mjs` 新增 `resolveTrellisPkg()`，将 `--trellis-pkg` 本地相对路径按调用方 `cwd` 解析为绝对路径（解决 `cwd: ROOT` 下找不到 tgz 的问题）。
+  - `cmdUpdate` 将 `!Object.values(prev).some(Boolean)` 改为 `Object.keys(prev).length === 0`，修复纯 `apply`（全 `false`）后 `update` 强开 `--all` 的 bug。
+  - `recordFlow` 的 `pre-start` 分支改用 `!r.ok`，使默认 `standard` 档（`designReview=warn`）L 级任务 `pre-start` 放行后正确推进 `1.4` 进度。
+  - `lintPlan`（`opts.record !== false`，`gate status` 传 `false` 保持只读）与 `testGate`（仅非 `staged`，`--hook` 不写工作区）在检测到超出 S/M 建议规模时回写 `meta.plus_tier_suggested` / `plus_tier_override`。
+  - `PROFILES.standard` 移除 `hook: "warn"`，默认保持 `error` 阻断未测提交（防 AI 忽略 WARN；`light` 仍为 `warn`，并可通过 `gates.hook="warn"` 放宽）。
+  - `assets/skills/plus-test-gate/SKILL.md` 与 `assets/workflow/index.md` 同步 S 级“仅告警不升档”；`assets/patches/agent-implement.md` 新增第 1 条引导 `trellis-implement` 先读并遵守项目根 `AGENTS.md` 中的 `Coding Rules (trellis-plus)`（及项目规范）。
+- **P2 — 幂等性、版本配置与文档同步**：
+  - `trellis-plus.mjs`：`patchRules` / `rulesPatched` / `unpatchRules` 修复无 `AGENTS.md` 新建后再 `apply` 多空行问题并兼容 CRLF；`opt(n)` 排除单 `-` 标志；`cmdInstall` 在 `.trellis/.version` 已存在时先校验版本再跑 `trellis init`；`cmdUpdate --dry-run` 透传 `--migrate`/`--allow-downgrade`，最终日志输出实际 `newVer`。
+  - `package.json` 版本升至 `3.2.0`；`plus.config.json` `limits.total` 统一为 `61440`（60 KB）；同步 3 份 README、`使用说明.md`、`方案介绍.md`、`test-harness/README.md` 与本文件。
+- **验证**：`node --check`（2 个 `.mjs`）、`bash -n run-regression.sh` 通过；全量回归 `BASE=/Users/lulu/Documents/workspace/ai_project/my_project/trellis-plus/trellis-opencode bash trellis-plus/test-harness/run-regression.sh`（macOS）→ **1067 通过 / 0 失败 / 1 跳过**（workflow 三块共 7837 字节 ≤ 8000）。源码 sha256 前 16 位：`trellis-plus.mjs` `e85c33a061e387d5`、`gate.mjs` `96050ce0005ff910`、`run-regression.sh` `e757adec5627071d`、`agent-implement.md` `f62047faa1a79fe2`、`plus-test-gate/SKILL.md` `1decea372c4a3bb9`、`workflow/index.md` `0cd96553f3f094b0`。

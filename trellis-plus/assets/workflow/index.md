@@ -4,7 +4,7 @@
 
 | Tier | Use when | Planning files | Gates |
 |---|---|---|---|
-| S | docs, comments, config wording, test-only, typo, behaviour-neutral rename; NO Service/Controller change | prd.md | align · test gate · hook |
+| S | docs, comments, config wording, test-only, typo, behaviour-neutral rename; NO Service/Controller change (suggested) | prd.md | align · test gate · hook |
 | M | <= 3 Service/Controller classes (suggested), one Maven module, no schema / external contract / transaction-concurrency change | prd + design + implement | + lint-plan |
 | L | everything else | + research/code-map.md | + independent design review |
 

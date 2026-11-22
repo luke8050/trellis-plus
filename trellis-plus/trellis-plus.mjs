@@ -18,7 +18,7 @@
  *                                          [--patch-agents] [--git-hook] [--coding-rules] [--all] [--force]
  *                                          (--all includes the coding rules in AGENTS.md; --no-coding-rules leaves them out / removes them)
  *   node trellis-plus.mjs status [<project>] [--all] [--json]
- *                                          workflow progress of the active (in_progress) tasks, read from task.json meta.plus_flow;
+ *                                          workflow progress of the active (in_progress) tasks, read from task.json meta.plus_progress;
  *                                          --all = every task, --json = machine readable
  *   node trellis-plus.mjs doctor <project> [--fix]
  *   node trellis-plus.mjs revert <project> [--purge]
@@ -67,7 +67,7 @@ const argv = process.argv.slice(2)
 const HELP = argv.includes("-h") || argv.includes("--help")
 const command = argv[0] && !argv[0].startsWith("-") ? argv[0] : "help"
 const flag = (n) => argv.includes(`--${n}`)
-const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[i + 1] : null }
+const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith("-") ? argv[i + 1] : null }
 // positional project path: first non-flag token after the command that is not the value of --root
 const VALUE_OPTS = new Set(["--root", "--user", "-u", "--trellis-pkg"])
 const positional = argv.slice(1).filter((a, i, arr) => !a.startsWith("-") && !VALUE_OPTS.has(arr[i - 1]))
@@ -357,24 +357,25 @@ function unpatchAgents() {
 // ───────────── coding rules in AGENTS.md (--coding-rules, part of --all) ─────────────
 
 const RULES_FILE = "AGENTS.md"
-const RULES_RE = new RegExp(`(?:\\n)?${BEGIN("rules")}\\n[\\s\\S]*?\\n${END("rules")}\\n`)
-const rulesBlock = () => `\n${BEGIN("rules")}\n${readFileSync(join(ASSETS, "patches", "agents-md-rules.md"), "utf8").trimEnd()}\n${END("rules")}\n`
+const RULES_RE = new RegExp(`(?:\\r?\\n)?${BEGIN("rules")}\\r?\\n[\\s\\S]*?\\r?\\n${END("rules")}\\r?\\n?`)
+const rulesBody = () => `${BEGIN("rules")}\n${readFileSync(join(ASSETS, "patches", "agents-md-rules.md"), "utf8").trimEnd()}\n${END("rules")}\n`
 
 /** Appends (or refreshes) a managed block at the END of AGENTS.md, outside Trellis's own block, so `trellis update` leaves it alone and revert is byte-exact. */
 function patchRules(manifest) {
   const t = readRel(RULES_FILE)
-  const block = rulesBlock()
-  if (t === null) { writeRel(RULES_FILE, block.slice(1)); manifest.createdAgentsMd = true; log.ok(`${RULES_FILE} created with the coding rules`); return true }
+  if (t === null) { writeRel(RULES_FILE, rulesBody()); manifest.createdAgentsMd = true; log.ok(`${RULES_FILE} created with the coding rules`); return true }
+  const nl = t.includes("\r\n") ? "\r\n" : "\n"
+  const body = rulesBody().replace(/\n/g, nl)
   if (RULES_RE.test(t)) {
-    const nt = t.replace(RULES_RE, () => block)
+    const nt = t.replace(RULES_RE, (_m, offset) => (offset === 0 ? body : nl + body))
     if (nt !== t) { writeIf(RULES_FILE, nt); log.ok(`${RULES_FILE}: coding rules updated`) }
     return true
   }
-  writeIf(RULES_FILE, (t.endsWith("\n") ? t : t + "\n") + block)
+  writeIf(RULES_FILE, (t.endsWith("\n") ? t : t + nl) + nl + body)
   log.ok(`${RULES_FILE}: coding rules added`)
   return true
 }
-const rulesPatched = () => (readRel(RULES_FILE) ?? "").includes(rulesBlock().slice(1))
+const rulesPatched = () => (readRel(RULES_FILE) ?? "").replace(/\r\n/g, "\n").includes(rulesBody())
 function unpatchRules(manifest) {
   const t = readRel(RULES_FILE)
   if (t === null || !RULES_RE.test(t)) return
@@ -648,10 +649,20 @@ function globalTrellisMatches() {
   return g.status === 0 && g.stdout.trim().split(/\s+/).pop() === TRELLIS_PIN
 }
 
+/** Resolve a local path passed to `--trellis-pkg` against caller cwd, because `trellis init/update` executes with `cwd: ROOT`. */
+function resolveTrellisPkg(spec) {
+  if (!spec) return null
+  const raw = spec.startsWith("file:") ? spec.slice(5) : spec
+  if (raw.startsWith(".") || raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw) || existsSync(resolve(process.cwd(), raw))) {
+    return resolve(process.cwd(), raw)
+  }
+  return spec
+}
+
 /** How to invoke the pinned Trellis: a global `trellis` that already is the pinned version, else `npx -y -p <spec> trellis`. */
 function trellisInvoker() {
   if (globalTrellisMatches()) return { cmd: "trellis", pre: [], label: `global trellis ${TRELLIS_PIN}` }
-  const spec = opt("trellis-pkg") ?? `@mindfoldhq/trellis@${TRELLIS_PIN}`
+  const spec = resolveTrellisPkg(opt("trellis-pkg")) ?? `@mindfoldhq/trellis@${TRELLIS_PIN}`
   return { cmd: "npx", pre: ["-y", "-p", spec, "trellis"], label: `npx -p ${spec}` }
 }
 
@@ -704,6 +715,7 @@ function cmdInstall() {
       return 0
     }
   } else {
+    if (hasTrellis && exists(".trellis/.version") && !checkTrellisVersion()) return 1
     const inv = trellisInvoker()
     const args = [...inv.pre, "init", "--opencode", "-u", user, "-y", ...(hasTrellis ? ["--skip-existing"] : [])]
     const shown = `${inv.cmd} ${args.join(" ")}`
@@ -830,7 +842,7 @@ function cmdUpdate() {
     console.log(`  plan: (cd ${shq(ROOT)}) ${inv.cmd} ${args.join(" ")}   [${inv.label}]`)
     console.log("  plan: verify the protected files, restore changed/deleted files and remove added ones")
     console.log("  plan: apply with your previous options (everything if none recorded), then doctor")
-    const d = run(inv.cmd, [...inv.pre, "update", "--dry-run"], { cwd: ROOT, encoding: "utf8" })
+    const d = run(inv.cmd, [...inv.pre, "update", "--dry-run", ...(migrate ? ["--migrate"] : []), ...(flag("allow-downgrade") ? ["--allow-downgrade"] : [])], { cwd: ROOT, encoding: "utf8" })
     if (d.status === 0) console.log("\n  what `trellis update` would change (read-only preview):\n" + d.stdout.split("\n").map((l) => "    " + l).join("\n"))
     else log.warn("could not run the read-only `trellis update --dry-run` preview")
     console.log("\nDry-run: nothing was changed.")
@@ -858,7 +870,7 @@ function cmdUpdate() {
   // 3. apply: previous options (everything when none were recorded), overwriting managed files outside spec/
   console.log("")
   const prev = manifest.options ?? {}
-  if (!ALL && !Object.values(prev).some(Boolean)) { ALL = true; log.info("no previous trellis-plus options recorded — applying the full set") }
+  if (!ALL && Object.keys(prev).length === 0) { ALL = true; log.info("no previous trellis-plus options recorded — applying the full set") }
   FORCE_MANAGED = true
   UPDATING = true
   const a = cmdApply()
@@ -869,7 +881,7 @@ function cmdUpdate() {
   const d = cmdDoctor()
   if (d !== 0) return d
   const upstreamBackup = existsSync(abs(".trellis")) ? readdirSync(abs(".trellis")).filter((n) => n.startsWith(".backup-")).sort().pop() : null
-  console.log(`\nUpdated: Trellis ${projVer || "?"} -> ${TRELLIS_PIN}, trellis-plus ${fromPlus} -> ${TOOL_VERSION}. Restart your OpenCode session.`)
+  console.log(`\nUpdated: Trellis ${projVer || "?"} -> ${newVer || TRELLIS_PIN}, trellis-plus ${fromPlus} -> ${TOOL_VERSION}. Restart your OpenCode session.`)
   console.log(`Backups: ${relative(ROOT, snapDir) || snapDir} (your protected files)${upstreamBackup ? `, .trellis/${upstreamBackup}/ (files Trellis overwrote)` : ""}, ${P.backup}/${stamp}/ (files trellis-plus overwrote)`)
   return 0
 }
@@ -886,27 +898,43 @@ function cmdRevert() {
   return 0
 }
 
-// ───────────── status: workflow progress of the active tasks (reads task.json meta.plus_flow, written by the gates) ─────────────
+// ───────────── status: workflow progress of the active tasks (reads task.json meta.plus_progress / legacy meta.plus_flow object) ─────────────
 
 function currentTaskName() {
   const r = spawnSync("python3", [abs(".trellis/scripts/task.py"), "current", "--json"], { cwd: ROOT, encoding: "utf8" })
   if (r.status !== 0 || !r.stdout) return null
   try { const j = JSON.parse(r.stdout); const ct = j.current_task; const p = (ct && typeof ct === "object" ? ct.dir : ct) || j.task_path || j.path || j.task; return typeof p === "string" && p ? p.replace(/\/+$/, "").split("/").pop() : null } catch { return null }
 }
-function taskView(name, data, current) {
+function taskView(name, data, current, allData) {
   const m = data.meta && typeof data.meta === "object" ? data.meta : {}
-  const f = m.plus_flow && Array.isArray(m.plus_flow.steps) ? m.plus_flow : null
+  const isBugfix = m.plus_flow === "bugfix"
+  const f = (m.plus_progress && Array.isArray(m.plus_progress.steps)) ? m.plus_progress : (m.plus_flow && typeof m.plus_flow === "object" && Array.isArray(m.plus_flow.steps) ? m.plus_flow : null)
   const finished = data.status === "completed" || data.status === "archived"
   const steps = f ? f.steps.map((x) => ({ id: x.id, name: x.name, done: finished || x.state === "done" || (x.id === "3.4" && !!data.commit) })) : []
   const cur = steps.find((x) => !x.done)?.id ?? null
-  return { task: name, title: data.title ?? name, status: data.status ?? "?", isCurrent: name === current, tier: typeof m.plus_tier === "string" ? m.plus_tier : null, suggested: m.plus_tier_suggested ?? null, reason: m.plus_tier_reason ?? "", flow: !!f, steps, current: cur }
+  const ownTier = typeof m.plus_tier === "string" ? m.plus_tier : null
+  const parentTier = !isBugfix && !ownTier && typeof data.parent === "string" ? allData?.get(data.parent)?.meta?.plus_tier : null
+  const tier = isBugfix ? null : (ownTier || (typeof parentTier === "string" ? parentTier : null))
+  return {
+    task: name, title: data.title ?? name, status: data.status ?? "?", isCurrent: name === current,
+    flowKind: isBugfix ? "bugfix" : "feature", source: isBugfix && typeof m.plus_bug_source === "string" ? m.plus_bug_source : null,
+    tier, tierInherited: !ownTier && !!tier, suggested: isBugfix ? null : (m.plus_tier_suggested ?? null), reason: m.plus_tier_reason ?? "",
+    flow: !!f, steps, current: cur,
+  }
 }
 function renderTask(v) {
   const out = []
-  const tier = v.tier ? `tier ${v.tier}${v.suggested ? ` (suggested ${v.suggested}, your choice is kept)` : ""}` : "tier not set"
-  out.push(`${v.isCurrent ? "*" : " "} ${v.task}   ${v.status}   ${tier}`)
+  const head = v.flowKind === "bugfix"
+    ? `flow bugfix${v.source ? ` (from ${v.source})` : ""}`
+    : v.tier ? `tier ${v.tier}${v.tierInherited ? " (inherited)" : ""}${v.suggested ? ` (suggested ${v.suggested}, your choice is kept)` : ""}` : "tier not set"
+  out.push(`${v.isCurrent ? "*" : " "} ${v.task}   ${v.status}   ${head}`)
   if (v.reason) out.push(`    reason: ${v.reason}`)
-  if (!v.flow) { out.push(v.tier ? "    no flow record yet — it is written when a gate runs (node .trellis/plus/gate.mjs status <task>)" : "    choose the tier first: node .trellis/plus/gate.mjs tier <task> S|M|L --reason \"…\""); return out }
+  if (!v.flow) {
+    out.push(v.flowKind === "bugfix"
+      ? "    no progress record yet — run node .trellis/plus/gate.mjs bug-plan <task>"
+      : v.tier ? "    no progress record yet — it is written when a gate runs (node .trellis/plus/gate.mjs status <task>)" : "    choose the tier first: node .trellis/plus/gate.mjs tier <task> S|M|L --reason \"…\"")
+    return out
+  }
   const done = v.steps.filter((x) => x.done).length
   out.push(`    [${"█".repeat(done)}${"░".repeat(v.steps.length - done)}] ${done}/${v.steps.length}${v.current ? `   next: ${v.current} ${v.steps.find((x) => x.id === v.current).name}` : "   all steps done"}`)
   for (const x of v.steps) out.push(`    ${x.done ? "✔" : x.id === v.current ? "▶" : "○"} ${x.id.padEnd(4)} ${x.name}`)
@@ -917,13 +945,18 @@ function cmdStatus() {
   const dir = abs(".trellis/tasks")
   const current = currentTaskName()
   const all = flag("all")
+  const parsed = new Map()
+  for (const name of existsSync(dir) ? readdirSync(dir).sort() : []) {
+    if (name === "archive" || !existsSync(join(dir, name, "task.json"))) continue
+    try { parsed.set(name, JSON.parse(readFileSync(join(dir, name, "task.json"), "utf8"))) } catch { /* handled below */ }
+  }
   const views = []
   for (const name of existsSync(dir) ? readdirSync(dir).sort() : []) {
     if (name === "archive" || !existsSync(join(dir, name, "task.json"))) continue
-    let data
-    try { data = JSON.parse(readFileSync(join(dir, name, "task.json"), "utf8")) } catch { if (all) views.push({ task: name, title: name, status: "invalid task.json", isCurrent: false, tier: null, suggested: null, reason: "", flow: false, steps: [], current: null }); continue }
+    const data = parsed.get(name)
+    if (!data) { if (all) views.push({ task: name, title: name, status: "invalid task.json", isCurrent: false, flowKind: "feature", source: null, tier: null, tierInherited: false, suggested: null, reason: "", flow: false, steps: [], current: null }); continue }
     if (!all && (/^00-bootstrap/.test(name) || !(data.status === "in_progress" || name === current))) continue
-    views.push(taskView(name, data, current))
+    views.push(taskView(name, data, current, parsed))
   }
   if (flag("json")) { console.log(JSON.stringify(views, null, 2)); return 0 }
   if (views.length === 0) { console.log(`no active tasks in ${ROOT}${all ? "" : "  (--all lists every task)"}`); return 0 }

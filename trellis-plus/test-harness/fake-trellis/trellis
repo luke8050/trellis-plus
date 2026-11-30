@@ -9,13 +9,20 @@ case "$1" in
   --version) echo "${FAKE_TRELLIS_VERSION:-0.6.17}"; exit 0 ;;
   init)
     [ "$FAKE_TRELLIS_FAIL" = 1 ] && { echo "fake trellis: init failed" >&2; exit 1; }
-    cp -R "$FAKE_TRELLIS_BASE"/. "$PWD"/ && exit 0 ;;
+    cp -R "$FAKE_TRELLIS_BASE/.trellis" "$PWD/" || exit 1
+    [ -f "$FAKE_TRELLIS_BASE/AGENTS.md" ] && cp "$FAKE_TRELLIS_BASE/AGENTS.md" "$PWD/AGENTS.md"
+    case " $* " in *" --opencode "*) cp -R "$FAKE_TRELLIS_BASE/.opencode" "$PWD/" || exit 1 ;; esac
+    case " $* " in *" --codex "*) mkdir -p "$PWD/.codex" ;; esac
+    case " $* " in *" --claude "*) mkdir -p "$PWD/.claude" ;; esac
+    exit 0 ;;
   update)
     case " $* " in *" --dry-run "*) echo "fake trellis: dry-run preview"; exit 0 ;; esac
     [ "$FAKE_TRELLIS_FAIL_UPDATE" = 1 ] && { echo "fake trellis: update failed" >&2; exit 1; }
     # `update --force` rewrites every Trellis-managed file, config.yaml included (what the real 0.6.17 does)
-    for f in .trellis/workflow.md .trellis/scripts/task.py .trellis/config.yaml .opencode/lib/trellis-context.js \
-             .opencode/agents/trellis-implement.md .opencode/agents/trellis-check.md; do cp "$FAKE_TRELLIS_BASE/$f" "$PWD/$f"; done
+    for f in .trellis/workflow.md .trellis/scripts/task.py .trellis/config.yaml; do cp "$FAKE_TRELLIS_BASE/$f" "$PWD/$f"; done
+    if [ -d "$PWD/.opencode" ]; then
+      for f in .opencode/lib/trellis-context.js .opencode/agents/trellis-implement.md .opencode/agents/trellis-check.md; do cp "$FAKE_TRELLIS_BASE/$f" "$PWD/$f"; done
+    fi
     echo "${FAKE_TRELLIS_TO:-0.6.17}" > .trellis/.version
     [ -n "$FAKE_TRELLIS_TOUCH" ] && echo "corrupted by fake update" > "$PWD/$FAKE_TRELLIS_TOUCH"
     [ -n "$FAKE_TRELLIS_DELETE" ] && rm -f "$PWD/$FAKE_TRELLIS_DELETE"

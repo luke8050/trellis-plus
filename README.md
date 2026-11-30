@@ -58,22 +58,24 @@ trellis-plus 因此只做两件事：
 
 ### 前置条件
 
-- git 仓库（新项目可用 `install --git-init` 一步初始化；若分步执行 `apply`，项目需已执行 `trellis init --opencode`，含 `.trellis/` 与 `.opencode/`）
+- git 仓库（新项目可用 `install --git-init` 一步初始化；若分步执行 `apply`，项目需已执行 `trellis init`，含 `.trellis/`；存在 `.opencode/` 时会一并安装并打补丁，非 OpenCode 平台则跳过 `.opencode/` 相关文件）
 - Node ≥ 18、python3 ≥ 3.9、git
 - 可选：`ocr`（open-code-review）、Maven、`/grill-me` 澄清技能（没装就跳过，安装时不检查）
 
 ### 安装
 
-**一条命令（v3 起，推荐）**：`install` 依次做 ① 预检（Node ≥ 18、python3 ≥ 3.9、git）→ ② 用**固定版本 0.6.17** 的 `trellis init --opencode -u <名字> -y` 初始化（项目已有 `.trellis/` 与 `.opencode/` 时跳过）→ ③ `apply --all` → ④ `doctor`。幂等，可重复执行。
+**一条命令（v3 起，推荐）**：`install` 依次做 ① 预检（Node ≥ 18、python3 ≥ 3.9、git）→ ② 用**固定版本 0.6.17** 的 `trellis init` 初始化（默认 `--opencode`，可通过 `--codex` / `--claude` 等平台标志或 `--agent <名称>` 指定其他 agent，支持多选；项目已有 `.trellis/` 时跳过）→ ③ `apply --all` → ④ `doctor`。幂等，可重复执行。
 
 ```bash
 npx @luke8050/trellis-plus install <project> -u <你的名字>
-npx @luke8050/trellis-plus install <project> --dry-run     # 只打印计划，不执行
+npx @luke8050/trellis-plus install <project> --codex -u <你的名字>   # 指定 codex 等其他 agent（可多选，或用 --agent codex）
+npx @luke8050/trellis-plus install <project> --dry-run                # 只打印计划，不执行
 ```
 
 | 选项 | 作用 |
 |---|---|
 | `-u, --user <名字>` | `trellis init` 需要的开发者名；缺省依次取环境变量 `TRELLIS_DEVELOPER`、`git config user.name` |
+| `--<agent>` / `--agent <名称[,名称...]>` | 传给 `trellis init` 的平台参数（如 `--codex`、`--claude` 或 `--agent codex,claude`），可多选；不传默认 `--opencode`。无 `.opencode/` 时仅跳过 `.opencode/` 专属文件与补丁，`.trellis/plus`、硬门禁、`AGENTS.md` 与 git hook 正常生效 |
 | `--allow-version` | 已有项目的 Trellis 版本不是 0.6.17 时，默认**拒绝**（补丁锚点依赖上游原文）；加此项强行尝试 |
 | `--trellis-pkg <spec>` | 内网 / 离线：用本地 tgz 或私有源的包代替 `@mindfoldhq/trellis@0.6.17`（如 `./mindfoldhq-trellis-0.6.17.tgz`，可先在有网机器 `npm pack` 得到；相对路径按当前目录解析） |
 | `--git-init` | 项目目录不是 git 仓库时先 `git init`（否则 pre-commit hook 会被跳过并给出提示） |
@@ -116,7 +118,7 @@ git clone https://github.com/luke8050/trellis-plus.git
 node trellis-plus/trellis-plus/trellis-plus.mjs apply <project> --all
 ```
 
-`<project>` 是包含 `.trellis/` 与 `.opencode/` 的目录，工具本身放哪都行。先看会改什么：
+`<project>` 是包含 `.trellis/` 的目录，工具本身放哪都行（有 `.opencode/` 时同步处理 OpenCode 专属文件与补丁，否则跳过）。先看会改什么：
 
 ```bash
 npx @luke8050/trellis-plus apply <project> --dry-run
@@ -134,7 +136,7 @@ npx @luke8050/trellis-plus apply <project> --dry-run
 
 | 命令 | 作用 |
 |---|---|
-| `install [<project>] [-u <名字>] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]` | **一条命令**：固定版本 Trellis 0.6.17 `init --opencode` + `apply --all` + `doctor`（详见上面的"安装"） |
+| `install [<project>] [-u <名字>] [--<agent>...] [--agent <名称>] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]` | **一条命令**：固定版本 Trellis 0.6.17 `init`（默认 `--opencode`，支持 `--codex` 等其他 agent）+ `apply --all` + `doctor`（详见上面的"安装"） |
 | `update [<project>] [--dry-run] [--allow-version] [--allow-downgrade] [--trellis-pkg <spec>]` | **升级已装项目**：固定版本 `trellis update --force` + 按上次选项 `apply` + `doctor`；`spec/ tasks/ workspace/ .developer config.yaml` 等逐字节保留（详见上面的"升级"） |
 | `apply <project> [--dry-run] [--all] [--force]` | 安装 / 升级。幂等；升级时清理旧版本装过而当前版本不再提供的文件（本地改过的保留并告警） |
 | `status [<project>] [--all] [--json]` | 查看激活任务的流程进度（读 `task.json` 的 `meta.plus_progress`，支持 feature 与 bugfix 流程及子任务继承级别） |

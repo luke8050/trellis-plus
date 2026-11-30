@@ -58,22 +58,24 @@ Target environment: **Java 8 + Maven multi-module + JUnit5 + Mockito**. Zero run
 
 ### Prerequisites
 
-- A git repository (for a new project `install --git-init` initializes it; for step-by-step `apply`, the project must already have run `trellis init --opencode` with `.trellis/` and `.opencode/`)
+- A git repository (for a new project `install --git-init` initializes it; for step-by-step `apply`, the project must already have run `trellis init` with `.trellis/`; `.opencode/` assets and patches are applied when `.opencode/` exists and skipped on other platforms)
 - Node ≥ 18, python3 ≥ 3.9, git
 - Optional: `ocr` (open-code-review), Maven, the `/grill-me` clarification skill (skipped when absent — the installer does not check for it)
 
 ### Install
 
-**One command (v3+, recommended).** `install` runs: (1) preflight (Node ≥ 18, python3 ≥ 3.9, git) → (2) `trellis init --opencode -u <name> -y` with Trellis **pinned to 0.6.17** (skipped when `.trellis/` and `.opencode/` already exist) → (3) `apply --all` → (4) `doctor`. Idempotent: safe to re-run.
+**One command (v3+, recommended).** `install` runs: (1) preflight (Node ≥ 18, python3 ≥ 3.9, git) → (2) `trellis init` with Trellis **pinned to 0.6.17** (defaults to `--opencode`; accepts other agent flags such as `--codex`, `--claude`, or `--agent <name>[,<name>...]`, multi-select supported; skipped when `.trellis/` already exists) → (3) `apply --all` → (4) `doctor`. Idempotent: safe to re-run.
 
 ```bash
 npx @luke8050/trellis-plus install <project> -u <your-name>
-npx @luke8050/trellis-plus install <project> --dry-run     # print the plan only
+npx @luke8050/trellis-plus install <project> --codex -u <your-name>   # target another agent (multi-select or --agent codex)
+npx @luke8050/trellis-plus install <project> --dry-run                # print the plan only
 ```
 
 | Option | Effect |
 |---|---|
 | `-u, --user <name>` | developer name for `trellis init`; defaults to `$TRELLIS_DEVELOPER`, then `git config user.name` |
+| `--<agent>` / `--agent <name[,name...]>` | agent platform flag(s) passed to `trellis init` (e.g. `--codex`, `--claude`, or `--agent codex,claude`); defaults to `--opencode`. When `.opencode/` is absent, `.opencode/`-specific files and patches are skipped while `.trellis/plus`, hard gate, `AGENTS.md`, and git hook still install and verify normally |
 | `--allow-version` | an existing project whose Trellis is not 0.6.17 is **refused** by default (patch anchors depend on upstream text); this forces an attempt |
 | `--trellis-pkg <spec>` | intranet / offline: use a local tgz or private-registry package instead of `@mindfoldhq/trellis@0.6.17` (e.g. `./mindfoldhq-trellis-0.6.17.tgz`, made with `npm pack` on a connected machine; relative paths resolve against caller cwd) |
 | `--git-init` | `git init` first if the directory is not a repo (otherwise the pre-commit hook is skipped, with a notice) |
@@ -116,7 +118,7 @@ git clone https://github.com/luke8050/trellis-plus.git
 node trellis-plus/trellis-plus/trellis-plus.mjs apply <project> --all
 ```
 
-`<project>` is the directory containing `.trellis/` and `.opencode/`; the tool itself can live anywhere. See what would change first:
+`<project>` is the directory containing `.trellis/` (`.opencode/` assets and patches are handled when `.opencode/` exists and skipped otherwise); the tool itself can live anywhere. See what would change first:
 
 ```bash
 npx @luke8050/trellis-plus apply <project> --dry-run
@@ -134,7 +136,7 @@ npx @luke8050/trellis-plus apply <project> --dry-run
 
 | Command | What it does |
 |---|---|
-| `install [<project>] [-u <name>] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]` | **One command**: pinned Trellis 0.6.17 `init --opencode` + `apply --all` + `doctor` (see Install above) |
+| `install [<project>] [-u <name>] [--<agent>...] [--agent <name>] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]` | **One command**: pinned Trellis 0.6.17 `init` (defaults to `--opencode`; supports `--codex`, etc.) + `apply --all` + `doctor` (see Install above) |
 | `update [<project>] [--dry-run] [--allow-version] [--allow-downgrade] [--trellis-pkg <spec>]` | **Upgrade an installed project**: pinned `trellis update --force` + `apply` with your previous options + `doctor`; `spec/ tasks/ workspace/ .developer config.yaml` are kept byte for byte (see Upgrade above) |
 | `apply <project> [--dry-run] [--all] [--force]` | Install / upgrade. Idempotent; on upgrade it removes files an older version installed that the current one no longer ships (locally edited files are kept with a warning) |
 | `status [<project>] [--all] [--json]` | Show workflow progress of active tasks (reads `task.json` `meta.plus_progress`, supports feature and bugfix flows and inherited child tiers) |

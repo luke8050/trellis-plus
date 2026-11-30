@@ -1827,6 +1827,52 @@ check "--allow-version overrides (control for the refusal above)" 0 "continuing:
 [ "$(qi $INST "$QM" --allow-version 2>&1 | grep -c 'is tested with Trellis')" = 1 ] && ok "version warning printed once, not per step" || bad "version warning printed once, not per step"
 QU="$WORK/q-nover"; fresh "$QU"; rm -f "$QU/.trellis/.version"
 check "missing .trellis/.version -> refused" 1 "\.trellis/\.version missing" qi $INST "$QU"
+
+# --- existing .trellis/ without .opencode/: init is skipped, .opencode/ is not created, doctor passes
+QTO="$WORK/q-trellis-only"; mkdir -p "$QTO"; cp -R "$BASE/.trellis" "$QTO/"; : > "$QLOG"
+check "existing .trellis/ without .opencode/: init skipped" 0 "skipping .trellis init." qi $INST "$QTO"
+[ ! -s "$QLOG" ] && ok "...and trellis was not called" || { bad "...and trellis was not called"; cat "$QLOG"; }
+[ ! -e "$QTO/.opencode" ] && ok "...and .opencode/ was not created" || bad "...and .opencode/ was not created"
+[ -f "$QTO/.trellis/plus/gate.mjs" ] && grep -q "trellis-plus" "$QTO/.trellis/scripts/task.py" && grep -q "trellis-plus:begin:rules" "$QTO/AGENTS.md" && ok "...installed gate, task.py hard gate and AGENTS.md rules" || bad "...installed gate, task.py hard gate and AGENTS.md rules"
+check "doctor passes on .trellis/-only project" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QTO"
+q_trellis_only_ok() {
+  local t="${!#}" d="$WORK/qto-$RANDOM"; mkdir -p "$d"; cp -R "$BASE/.trellis" "$d/"; : > "$QLOG"
+  qi node "$t/trellis-plus.mjs" install "$d" -u luke >/dev/null 2>&1 && [ ! -s "$QLOG" ] && [ ! -e "$d/.opencode" ]
+}
+check "trellis-only check helper holds" 0 - q_trellis_only_ok "$TOOL"
+reverse_file "hasTrellis checks only .trellis" trellis-plus.mjs 1 'const needInit = !hasTrellis' 'const needInit = !hasTrellis || !hasOpencode()' q_trellis_only_ok
+
+# --- install --codex on empty dir
+QCD="$WORK/q-codex-dry"; mkdir -p "$QCD"; : > "$QLOG"
+check "dry-run with --codex prints init --codex plan" 0 "plan: .*init --codex -u luke -y" qi $INST "$QCD" --codex -u luke --dry-run
+hasnt "...and does not pass --opencode" "--opencode"
+QCX="$WORK/q-codex"; mkdir -p "$QCX"; : > "$QLOG"
+check "install --codex on empty dir exits 0" 0 "Installed: Trellis 0.6.17 \+ trellis-plus $TVER_RE" qi $INST "$QCX" --codex -u luke
+grep -q "init --codex -u luke -y" "$QLOG" && ! grep -q -- "--opencode" "$QLOG" && ok "init got --codex -u luke -y without --opencode" || { bad "init got --codex -u luke -y without --opencode"; cat "$QLOG"; }
+[ -d "$QCX/.trellis" ] && [ -d "$QCX/.codex" ] && [ ! -e "$QCX/.opencode" ] && ok ".trellis/ and .codex/ exist, .opencode/ does not" || bad ".trellis/ and .codex/ exist, .opencode/ does not"
+[ -f "$QCX/.trellis/plus/gate.mjs" ] && grep -q "trellis-plus" "$QCX/.trellis/scripts/task.py" && grep -q "trellis-plus:begin:rules" "$QCX/AGENTS.md" && ok "codex install wrote gate.mjs, task.py hard gate and AGENTS.md" || bad "codex install wrote gate.mjs, task.py hard gate and AGENTS.md"
+check "doctor passes after install --codex" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QCX"
+check "install --codex again is idempotent" 0 "0 created, 0 updated" qi $INST "$QCX"
+[ "$(grep -c '^trellis init' "$QLOG")" = 1 ] && ok "second install on codex project did not run init again" || bad "second install on codex project did not run init again"
+
+# --- install --agent / multi-agent / invalid --agent
+QAG="$WORK/q-agent-codex"; mkdir -p "$QAG"; : > "$QLOG"
+check "install --agent codex uses project dir, not agent name as root" 0 "project: $QAG " qi $INST --agent codex "$QAG" -u luke
+grep -q "init --codex -u luke -y" "$QLOG" && [ ! -e "$QAG/.opencode" ] && ok "--agent codex ran init --codex without creating .opencode/" || { bad "--agent codex ran init --codex without creating .opencode/"; cat "$QLOG"; }
+check "doctor passes after install --agent codex" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QAG"
+
+QMD="$WORK/q-multi-dry"; mkdir -p "$QMD"
+check "install --codex --claude --dry-run passes both flags" 0 "plan: .*init --codex --claude -u luke -y" qi $INST "$QMD" --codex --claude -u luke --dry-run
+check "install --agent=codex,claude --dry-run passes both flags" 0 "plan: .*init --codex --claude -u luke -y" qi $INST "$QMD" --agent=codex,claude -u luke --dry-run
+
+QOC="$WORK/q-opencode-codex"; mkdir -p "$QOC"; : > "$QLOG"
+check "install --opencode --codex exits 0" 0 "Installed: Trellis 0.6.17" qi $INST "$QOC" --opencode --codex -u luke
+grep -q "init --opencode --codex -u luke -y" "$QLOG" && [ -d "$QOC/.opencode" ] && [ -d "$QOC/.codex" ] && [ -f "$QOC/.opencode/agents/plus-design-reviewer.md" ] && ok "multi-agent install created both .opencode/ and .codex/ with OpenCode assets" || { bad "multi-agent install created both .opencode/ and .codex/ with OpenCode assets"; cat "$QLOG"; }
+check "doctor passes after multi-agent install" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QOC"
+
+QBAD="$WORK/q-agent-bad"; mkdir -p "$QBAD"
+check "install --agent without value -> exit 2" 2 "--agent requires a value" qi $INST "$QBAD" --agent
+check "install --agent with invalid name -> exit 2" 2 "invalid --agent value" qi $INST "$QBAD" --agent "bad/name"
 fi
 
 if want R; then
@@ -1983,6 +2029,15 @@ r_update_keeps() { local d="$WORK/rk$RANDOM"; mkuse "$d"; ri node "${!#}/trellis
 check "update: an old manifest (no coding-rules option) gets the rules" 0 - r_update_default "$TOOL"
 check "update: the rules stay, exactly one block" 0 - r_update_keeps "$TOOL"
 reverse_file "update defaults the rules on for an old manifest" trellis-plus.mjs 1 ' || (UPDATING && prev.codingRules === undefined)' '' r_update_default
+
+# --- update on a .trellis-only (non-OpenCode) project
+RCX="$WORK/r-codex-upd"; mkdir -p "$RCX"; : > "$RLOG"
+ri node "$TOOL/trellis-plus.mjs" install "$RCX" --codex -u luke >/dev/null 2>&1
+mkdir -p "$RCX/.trellis/spec/backend"
+echo "codex spec rule" > "$RCX/.trellis/spec/backend/rule.md"
+check "update on .trellis-only (--codex) project exits 0" 0 "Updated: Trellis 0\.6\.17 -> 0\.6\.17" ri $UPD "$RCX"
+[ "$(cat "$RCX/.trellis/spec/backend/rule.md")" = "codex spec rule" ] && [ ! -e "$RCX/.opencode" ] && ok "...protected spec kept and .opencode/ not created" || bad "...protected spec kept and .opencode/ not created"
+check "doctor passes after update on .trellis-only project" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$RCX"
 fi
 
 if want S; then

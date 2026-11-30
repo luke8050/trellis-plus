@@ -11,7 +11,7 @@ v2 相对 v1.1 做减法：删掉 alignment 门禁、三个 reviewer、REQ/DES/I
 ## 使用
 
 ```bash
-node trellis-plus.mjs install <project> -u <name>   # 一条命令：固定版本 Trellis 0.6.17 init + apply --all + doctor
+node trellis-plus.mjs install <project> -u <name>   # 一条命令：固定版本 Trellis 0.6.17 init（默认 --opencode，可传 --codex 等或 --agent <name>）+ apply --all + doctor
 node trellis-plus.mjs update  <project>             # 升级已装项目（spec/ tasks/ workspace/ config.yaml 等逐字节保留）
 node trellis-plus.mjs apply  <project> --all      # 硬门禁 + plugin 补丁 + agent 补丁 + git hook + AGENTS.md 编码规范（--no-coding-rules 关闭）
 node trellis-plus.mjs status [<project>] [--all] [--json]   # 查看激活任务的流程进度（读 task.json meta.plus_progress）
@@ -20,7 +20,7 @@ node trellis-plus.mjs doctor <project> [--fix]    # 每次 `trellis update` 之�
 node trellis-plus.mjs revert <project> [--purge]
 ```
 
-`<project>` 是含 `.trellis/` 与 `.opencode/` 的目录，工具本身放哪都行。`apply` 幂等；升级自 v1.1 时会清理 v1.1 装过而当前版本不再提供的文件（本地改过的保留并告警）。`/grill-me` 是**可选**的澄清助手（你自己装；没装就跳过，安装时不再检查）。`apply` 会把 `package.json` 中的版本号写入 `plus.config.json` 的 `version`（只改这一个键），`doctor` 会核对。
+`<project>` 是含 `.trellis/` 的目录（有 `.opencode/` 时同步处理 OpenCode 专属文件与补丁，无 `.opencode/` 时自动跳过它们，其余门禁、补丁与检查正常生效），工具本身放哪都行。`apply` 幂等；升级自 v1.1 时会清理 v1.1 装过而当前版本不再提供的文件（本地改过的保留并告警）。`/grill-me` 是**可选**的澄清助手（你自己装；没装就跳过，安装时不再检查）。`apply` 会把 `package.json` 中的版本号写入 `plus.config.json` 的 `version`（只改这一个键），`doctor` 会核对。
 
 ## 新流程
 

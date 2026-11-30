@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * trellis-plus v3 — enhance a `trellis init`-ed project (OpenCode platform) with:
+ * trellis-plus v3 — enhance a `trellis init`-ed project with:
  *   0. tiers S/M/L chosen by a human: small tasks stay cheap, only L gets the full flow
  *   1. clarification with the user (optional `/grill-me`) recorded in prd.md + a code-grounded design.md / implement.md at reviewable granularity
  *   2. mandatory unit tests for every changed Java Service/Controller (JUnit5 + Mockito, Maven multi-module)
@@ -9,8 +9,8 @@
  *   5. git pre-commit hook as the last deterministic line of defence
  *
  * Usage (the tool can live anywhere — pass the Trellis project path; no need to copy it into the project):
- *   node trellis-plus.mjs install [<project>] [-u <name>] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]
- *                                          one command: pinned Trellis init (--opencode) + apply --all + doctor
+ *   node trellis-plus.mjs install [<project>] [-u <name>] [--<agent>...] [--agent <name>[,<name>...]] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]
+ *                                          one command: pinned Trellis init (defaults to --opencode; accepts other Trellis agent flags e.g. --codex, --claude) + apply --all + doctor
  *   node trellis-plus.mjs update [<project>] [--dry-run] [--allow-version] [--allow-downgrade] [--trellis-pkg <spec>]
  *                                          upgrade an installed project: pinned `trellis update --force` + apply (previous options) + doctor;
  *                                          your spec/ tasks/ workspace/ .developer .current-task config.yaml are kept byte for byte
@@ -24,9 +24,9 @@
  *   node trellis-plus.mjs revert <project> [--purge]
  *   node trellis-plus.mjs -h | --help
  *
- * <project> = the directory that contains .trellis/ and .opencode/ (defaults to the current directory;
- * `--root <project>` is accepted as an alias). Run it after `trellis init` / `trellis update`.
- * `--all` = hard gate + plugin patch + agent patch + git hook + coding rules (it rewrites .git/hooks/pre-commit, two agent files and appends a block to AGENTS.md).
+ * <project> = the directory that contains .trellis/ (defaults to the current directory; `--root <project>` is accepted as an alias).
+ * Run it after `trellis init` / `trellis update`. OpenCode-specific assets/patches under .opencode/ are applied when .opencode/ exists and skipped otherwise.
+ * `--all` = hard gate + plugin patch + agent patch + git hook + coding rules (it rewrites .git/hooks/pre-commit, two agent files when .opencode/ exists, and appends a block to AGENTS.md).
  *
  * apply is idempotent. Re-run it (or `doctor --fix`) after every `trellis update`, because update may
  * replace workflow.md / task.py / plugin files / agent files that this tool patches.
@@ -69,7 +69,43 @@ const command = argv[0] && !argv[0].startsWith("-") ? argv[0] : "help"
 const flag = (n) => argv.includes(`--${n}`)
 const opt = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith("-") ? argv[i + 1] : null }
 // positional project path: first non-flag token after the command that is not the value of --root
-const VALUE_OPTS = new Set(["--root", "--user", "-u", "--trellis-pkg"])
+const VALUE_OPTS = new Set(["--root", "--user", "-u", "--trellis-pkg", "--agent"])
+const TRELLIS_AGENTS = new Set([
+  "cursor", "claude", "opencode", "codex", "kilo", "kiro", "gemini",
+  "antigravity", "devin", "windsurf", "qoder", "codebuddy", "copilot",
+  "droid", "dsh", "pi", "reasonix", "zcode", "omp", "trae", "grok",
+  "kimi", "snow",
+])
+function parseInstallAgents() {
+  const agents = []
+  const addRaw = (raw) => {
+    const parts = raw.split(",").map((s) => s.trim().toLowerCase())
+    if (!parts.length || parts.some((p) => !/^[a-z][a-z0-9-]*$/.test(p))) {
+      return `invalid --agent value: ${JSON.stringify(raw)} (expected e.g. codex, claude, opencode)`
+    }
+    for (const p of parts) if (!agents.includes(p)) agents.push(p)
+    return null
+  }
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === "--agent") {
+      const next = argv[i + 1]
+      if (!next || next.startsWith("-")) return { error: "--agent requires a value (e.g. --agent codex)" }
+      const err = addRaw(next)
+      if (err) return { error: err }
+      i++
+    } else if (a.startsWith("--agent=")) {
+      const err = addRaw(a.slice("--agent=".length))
+      if (err) return { error: err }
+    } else if (VALUE_OPTS.has(a)) {
+      i++
+    } else if (a.startsWith("--")) {
+      const name = a.slice(2)
+      if (TRELLIS_AGENTS.has(name) && !agents.includes(name)) agents.push(name)
+    }
+  }
+  return { agents: agents.length ? agents : ["opencode"], explicit: agents.length > 0 }
+}
 const positional = argv.slice(1).filter((a, i, arr) => !a.startsWith("-") && !VALUE_OPTS.has(arr[i - 1]))
 const rootArg = opt("root") ?? positional[0] ?? process.cwd()
 const ROOT = resolve(rootArg)
@@ -95,6 +131,7 @@ const P = {
 const log = { ok: (m) => console.log(`  ✓ ${m}`), info: (m) => console.log(`  · ${m}`), warn: (m) => console.log(`  ! ${m}`), err: (m) => console.log(`  ✗ ${m}`) }
 const abs = (rel) => join(ROOT, rel)
 const exists = (rel) => existsSync(abs(rel))
+const hasOpencode = () => exists(".opencode")
 const readRel = (rel) => (exists(rel) ? readFileSync(abs(rel), "utf8") : null)
 const sha = (s) => createHash("sha256").update(s).digest("hex")
 const stamp = new Date().toISOString().replace(/[:.]/g, "-")
@@ -124,9 +161,11 @@ function walk(dir, base = dir) {
 /** [assetRelPath, projectRelPath, createOnly] */
 function managedFiles() {
   const out = []
-  for (const f of walk(join(ASSETS, "agents"))) out.push([`agents/${f}`, `.opencode/agents/${f}`, false])
-  for (const f of walk(join(ASSETS, "skills"))) out.push([`skills/${f}`, `.opencode/skills/${f}`, false])
-  if (existsSync(join(ASSETS, "commands"))) for (const f of walk(join(ASSETS, "commands"))) out.push([`commands/${f}`, `.opencode/commands/${f}`, false])
+  if (hasOpencode()) {
+    for (const f of walk(join(ASSETS, "agents"))) out.push([`agents/${f}`, `.opencode/agents/${f}`, false])
+    for (const f of walk(join(ASSETS, "skills"))) out.push([`skills/${f}`, `.opencode/skills/${f}`, false])
+    if (existsSync(join(ASSETS, "commands"))) for (const f of walk(join(ASSETS, "commands"))) out.push([`commands/${f}`, `.opencode/commands/${f}`, false])
+  }
   for (const f of walk(join(ASSETS, "spec"))) out.push([`spec/${f}`, `.trellis/spec/guides/${f}`, false])
   for (const f of walk(join(ASSETS, "plus"))) {
     out.push([`plus/${f}`, `.trellis/plus/${f}`, f === "plus.config.json"])
@@ -486,7 +525,7 @@ function preflight() {
   if (!existsSync(ROOT) || !statSync(ROOT).isDirectory()) { log.err(`project path does not exist or is not a directory: ${ROOT}`); return false }
   if (Number(process.versions.node.split(".")[0]) < 18) { log.err(`Node ${process.versions.node} < 18`); ok = false }
   if (!exists(P.workflow) || !exists(".trellis/scripts/task.py")) { log.err(`${ROOT} is not a Trellis project (run \`trellis init\` first)`); ok = false }
-  if (!exists(".opencode")) { log.err(".opencode/ not found — this tool targets the OpenCode platform (`trellis init --opencode`)"); ok = false }
+  if (!hasOpencode()) log.info(".opencode/ not found — OpenCode-specific assets and patches (.opencode/) will be skipped")
   const ver = (readRel(".trellis/.version") ?? "").trim()
   log.info(`project: ${ROOT}  (trellis ${ver || "?"}, trellis-plus ${TOOL_VERSION})`)
   if (ver && ver !== TRELLIS_PIN && !versionWarned) { versionWarned = true; log.warn(`this trellis-plus is tested with Trellis ${TRELLIS_PIN}, the project has ${ver}: patch anchors may not match (a missing anchor aborts that patch with an error)`) }
@@ -529,9 +568,15 @@ function cmdApply() {
   stampVersion()
   let good = patchWorkflow()
   if (opts.hardGate) good = patchTaskPy() && good; else if (exists(P.taskpy)) log.info("hard gate not enabled (add --hard-gate to make `task.py start` enforce the tier gates)")
-  if (opts.patchPlugin) good = patchPlugin() && good
+  if (opts.patchPlugin) {
+    if (hasOpencode()) good = patchPlugin() && good
+    else log.info("trellis-context.js patch skipped (.opencode/ not found)")
+  }
   if (opts.tuneContext) good = patchConfig() && good
-  if (opts.patchAgents) good = patchAgents() && good; else log.info("agent prompts untouched (add --patch-agents so trellis-implement/trellis-check always get the unit-test rules)")
+  if (opts.patchAgents) {
+    if (hasOpencode()) good = patchAgents() && good
+    else log.info("agent prompts patch skipped (.opencode/ not found)")
+  } else log.info("agent prompts untouched (add --patch-agents so trellis-implement/trellis-check always get the unit-test rules)")
   if (opts.gitHook) good = installHook(manifest) && good; else log.info("git hook not installed (add --git-hook for the commit-time safety net)")
   if (opts.codingRules) good = patchRules(manifest) && good
   else if (NO_RULES) unpatchRules(manifest)
@@ -540,7 +585,7 @@ function cmdApply() {
   manifest.options = opts
   if (!DRY) writeRel(P.manifest, JSON.stringify(manifest, null, 2) + "\n")
   if (!DRY) pruneSnapshots()
-  console.log(good ? "\nDone. Restart your OpenCode session so it re-reads workflow.md / agents / skills." : "\nFinished with problems (see above).")
+  console.log(good ? (hasOpencode() ? "\nDone. Restart your OpenCode session so it re-reads workflow.md / agents / skills." : "\nDone. Restart your agent session so it re-reads workflow.md.") : "\nFinished with problems (see above).")
   if (good && !DRY) console.log(`Verify:  node ${selfRel()} doctor ${shq(ROOT)}\nGates:   cd ${shq(ROOT)} && node .trellis/plus/gate.mjs --help`)
   return good ? 0 : 1
 }
@@ -567,9 +612,9 @@ function cmdDoctor() {
   }
   const o = manifest.options ?? {}
   if (o.hardGate && !TASKPY_RE.test(readRel(P.taskpy) ?? "")) problems.push("task.py hard gate missing")
-  if (o.patchPlugin && !(readRel(P.ctxjs) ?? "").includes(CTX_NEW)) problems.push("trellis-context.js patch missing")
+  if (o.patchPlugin && hasOpencode() && !(readRel(P.ctxjs) ?? "").includes(CTX_NEW)) problems.push("trellis-context.js patch missing")
   if (o.tuneContext && !CFG_RE.test(readRel(P.config) ?? "")) problems.push("config.yaml context_injection block missing")
-  if (o.patchAgents && !agentsPatched()) problems.push("trellis-implement / trellis-check plus block missing (trellis update replaced it?)")
+  if (o.patchAgents && hasOpencode() && !agentsPatched()) problems.push("trellis-implement / trellis-check plus block missing (trellis update replaced it?)")
   if (o.codingRules && !rulesPatched()) problems.push("AGENTS.md coding-rules block missing or outdated (trellis update replaced it?)")
   if (o.gitHook) {
     const st = hookState()
@@ -685,8 +730,11 @@ function checkTrellisVersion() {
 function cmdInstall() {
   console.log(`trellis-plus install${DRY ? " (dry-run)" : ""}`)
   if (!loadToolVersion()) return 2
-  const hasTrellis = exists(".trellis"), hasOpencode = exists(".opencode")
-  const needInit = !hasTrellis || !hasOpencode
+  const parsedAgents = parseInstallAgents()
+  if (parsedAgents.error) { log.err(parsedAgents.error); return 2 }
+  const agentFlags = parsedAgents.agents.map((a) => `--${a}`)
+  const hasTrellis = exists(".trellis")
+  const needInit = !hasTrellis
 
   // 1. preflight
   const user = needInit ? developerName() : ""
@@ -705,7 +753,7 @@ function cmdInstall() {
 
   // 3. trellis init (only when needed)
   if (!needInit) {
-    log.info(".trellis/ and .opencode/ already exist — skipping `trellis init`")
+    log.info(`.trellis/ already exists — skipping \`trellis init\`${parsedAgents.explicit ? ` (agent flag ${agentFlags.join(" ")} is only used when running \`trellis init\`)` : ""}`)
     if (!checkTrellisVersion()) return 1
     if (DRY) {
       console.log("")
@@ -715,9 +763,8 @@ function cmdInstall() {
       return 0
     }
   } else {
-    if (hasTrellis && exists(".trellis/.version") && !checkTrellisVersion()) return 1
     const inv = trellisInvoker()
-    const args = [...inv.pre, "init", "--opencode", "-u", user, "-y", ...(hasTrellis ? ["--skip-existing"] : [])]
+    const args = [...inv.pre, "init", ...agentFlags, "-u", user, "-y"]
     const shown = `${inv.cmd} ${args.join(" ")}`
     if (DRY) {
       console.log(`  plan: (cd ${shq(ROOT)}) ${shown}`)
@@ -729,7 +776,7 @@ function cmdInstall() {
     log.info(`running: ${shown}   [${inv.label}]`)
     const r = run(inv.cmd, args, { cwd: ROOT, stdio: "inherit" })
     if (r.error || r.status !== 0) { log.err(`trellis init failed (${r.error ? r.error.message : `exit ${r.status}`}) — nothing was patched`); return 1 }
-    if (!exists(".trellis") || !exists(".opencode")) { log.err("trellis init finished but .trellis/ or .opencode/ is missing — nothing was patched"); return 1 }
+    if (!exists(".trellis")) { log.err("trellis init finished but .trellis/ is missing — nothing was patched"); return 1 }
     if (!checkTrellisVersion()) return 1
   }
 
@@ -744,7 +791,7 @@ function cmdInstall() {
   if (d !== 0) return d
   if (!gitInfo()) log.warn("not a git repository: the pre-commit hook was skipped (git init, then re-run install, or pass --git-init)")
   const installedVer = (readRel(".trellis/.version") ?? "").trim() || TRELLIS_PIN
-  console.log(`\nInstalled: Trellis ${installedVer} + trellis-plus ${TOOL_VERSION}. Restart your OpenCode session.`)
+  console.log(`\nInstalled: Trellis ${installedVer} + trellis-plus ${TOOL_VERSION}. ${hasOpencode() ? "Restart your OpenCode session." : "Restart your agent session."}`)
   return 0
 }
 
@@ -814,7 +861,7 @@ function verifyProtected(before, snapDir) {
 function cmdUpdate() {
   console.log(`trellis-plus update${DRY ? " (dry-run)" : ""}`)
   if (!loadToolVersion()) return 2
-  if (!exists(".trellis") || !exists(".opencode")) { log.err(`${ROOT} has no .trellis/ and .opencode/ — nothing to update. Use \`install\` for a new project.`); return 2 }
+  if (!exists(".trellis")) { log.err(`${ROOT} has no .trellis/ — nothing to update. Use \`install\` for a new project.`); return 2 }
   if (!toolchainOk(!globalTrellisMatches())) return 2
 
   // 1. versions: Trellis may only move up to the pinned version (or stay)
@@ -881,7 +928,7 @@ function cmdUpdate() {
   const d = cmdDoctor()
   if (d !== 0) return d
   const upstreamBackup = existsSync(abs(".trellis")) ? readdirSync(abs(".trellis")).filter((n) => n.startsWith(".backup-")).sort().pop() : null
-  console.log(`\nUpdated: Trellis ${projVer || "?"} -> ${newVer || TRELLIS_PIN}, trellis-plus ${fromPlus} -> ${TOOL_VERSION}. Restart your OpenCode session.`)
+  console.log(`\nUpdated: Trellis ${projVer || "?"} -> ${newVer || TRELLIS_PIN}, trellis-plus ${fromPlus} -> ${TOOL_VERSION}. ${hasOpencode() ? "Restart your OpenCode session." : "Restart your agent session."}`)
   console.log(`Backups: ${relative(ROOT, snapDir) || snapDir} (your protected files)${upstreamBackup ? `, .trellis/${upstreamBackup}/ (files Trellis overwrote)` : ""}, ${P.backup}/${stamp}/ (files trellis-plus overwrote)`)
   return 0
 }

@@ -2,17 +2,17 @@
 
 **中文** | [English](./README.en.md)
 
-**给 Trellis + OpenCode 项目加一层确定性门禁：脚本判定"能不能往下走"，而不是靠模型自觉。**
+**给 Trellis 多平台项目（OpenCode / Codex CLI / OMP / Pi）加一层确定性门禁：脚本判定"能不能往下走"，而不是靠模型自觉。**
 
 [![npm](https://img.shields.io/npm/v/@luke8050/trellis-plus?color=blue)](https://www.npmjs.com/package/@luke8050/trellis-plus)
 [![node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)](https://nodejs.org)
 [![license](https://img.shields.io/badge/license-MIT-blue)](#license)
-[![tests](https://img.shields.io/badge/regression-1067%20assertions-success)](./trellis-plus/test-harness)
+[![tests](https://img.shields.io/badge/regression-1132%20assertions-success)](./trellis-plus/test-harness)
 
-**Trellis**（`trellis init`，OpenCode 平台）负责"任务 → 计划 → 实现 → 检查 → 提交"的骨架。trellis-plus 在这个骨架上补四件事，且几乎不增加 token 开销——所有检查都是 Node 脚本在本地跑，不调用模型。
+**Trellis**（`trellis init`，一等支持 **OpenCode / Codex CLI / OMP / Pi** 单平台与多平台并存）负责"任务 → 计划 → 实现 → 检查 → 提交"的骨架。trellis-plus 在这个骨架上补四件事，且几乎不增加 token 开销——所有检查都是 Node 脚本在本地跑，不调用模型。
 
 ```bash
-# 一条命令：Trellis 0.6.17（OpenCode）+ trellis-plus
+# 一条命令：Trellis 0.6.17 + trellis-plus（默认 --opencode，也支持 --codex / --omp / --pi）
 npx @luke8050/trellis-plus install <project> -u <你的名字>
 ```
 
@@ -58,24 +58,24 @@ trellis-plus 因此只做两件事：
 
 ### 前置条件
 
-- git 仓库（新项目可用 `install --git-init` 一步初始化；若分步执行 `apply`，项目需已执行 `trellis init`，含 `.trellis/`；存在 `.opencode/` 时会一并安装并打补丁，非 OpenCode 平台则跳过 `.opencode/` 相关文件）
+- git 仓库（新项目可用 `install --git-init` 一步初始化；若分步执行 `apply`，项目需已执行 `trellis init`，含 `.trellis/`；一等支持 `.opencode/`、`.codex/`、`.omp/`、`.pi/` 单平台与多平台并存，其余平台仅跳过平台专属文件与补丁）
 - Node ≥ 18、python3 ≥ 3.9、git
 - 可选：`ocr`（open-code-review）、Maven、`/grill-me` 澄清技能（没装就跳过，安装时不检查）
 
 ### 安装
 
-**一条命令（v3 起，推荐）**：`install` 依次做 ① 预检（Node ≥ 18、python3 ≥ 3.9、git）→ ② 用**固定版本 0.6.17** 的 `trellis init` 初始化（默认 `--opencode`，可通过 `--codex` / `--claude` 等平台标志或 `--agent <名称>` 指定其他 agent，支持多选；项目已有 `.trellis/` 时跳过）→ ③ `apply --all` → ④ `doctor`。幂等，可重复执行。
+**一条命令（v3 起，推荐）**：`install` 依次做 ① 预检（Node ≥ 18、python3 ≥ 3.9、git）→ ② 用**固定版本 0.6.17** 的 `trellis init` 初始化（默认 `--opencode`，可通过 `--codex` / `--omp` / `--pi` / `--claude` 等平台标志或 `--agent <名称>` 指定平台，支持多选；项目已有 `.trellis/` 时跳过）→ ③ `apply --all` → ④ `doctor`。幂等，可重复执行。
 
 ```bash
 npx @luke8050/trellis-plus install <project> -u <你的名字>
-npx @luke8050/trellis-plus install <project> --codex -u <你的名字>   # 指定 codex 等其他 agent（可多选，或用 --agent codex）
-npx @luke8050/trellis-plus install <project> --dry-run                # 只打印计划，不执行
+npx @luke8050/trellis-plus install <project> --codex -u <你的名字>        # Codex CLI（亦支持 --omp / --pi 或多选 --codex --pi）
+npx @luke8050/trellis-plus install <project> --dry-run                    # 只打印计划，不执行
 ```
 
 | 选项 | 作用 |
 |---|---|
 | `-u, --user <名字>` | `trellis init` 需要的开发者名；缺省依次取环境变量 `TRELLIS_DEVELOPER`、`git config user.name` |
-| `--<agent>` / `--agent <名称[,名称...]>` | 传给 `trellis init` 的平台参数（如 `--codex`、`--claude` 或 `--agent codex,claude`），可多选；不传默认 `--opencode`。无 `.opencode/` 时仅跳过 `.opencode/` 专属文件与补丁，`.trellis/plus`、硬门禁、`AGENTS.md` 与 git hook 正常生效 |
+| `--<agent>` / `--agent <名称[,名称...]>` | 传给 `trellis init` 的平台参数（如 `--opencode`、`--codex`、`--omp`、`--pi` 或 `--agent codex,pi`），可多选；不传默认 `--opencode`。已适配的四大平台会按各自格式生成 Agent / Skill / Command 与补丁；其他未适配平台仅跳过平台专属资产，`.trellis/plus`、硬门禁、`AGENTS.md` 与 git hook 正常生效 |
 | `--allow-version` | 已有项目的 Trellis 版本不是 0.6.17 时，默认**拒绝**（补丁锚点依赖上游原文）；加此项强行尝试 |
 | `--trellis-pkg <spec>` | 内网 / 离线：用本地 tgz 或私有源的包代替 `@mindfoldhq/trellis@0.6.17`（如 `./mindfoldhq-trellis-0.6.17.tgz`，可先在有网机器 `npm pack` 得到；相对路径按当前目录解析） |
 | `--git-init` | 项目目录不是 git 仓库时先 `git init`（否则 pre-commit hook 会被跳过并给出提示） |
@@ -103,7 +103,7 @@ npx @luke8050/trellis-plus@latest update <project> --dry-run   # 先看计划和
 
 项目的 Trellis 比 0.6.17 新时拒绝执行（`--allow-downgrade` 才退回）；Trellis 版本变化（升级或 `--allow-downgrade` 降级）时，它的新 `config.yaml` 另存为 `.trellis/config.yaml.trellis-new`，由你合并新增段落。选项同 `install`：`--dry-run`、`--allow-version`、`--trellis-pkg <spec>`。
 
-**分步方式**（已经自己跑过 `trellis init --opencode` 的项目）：
+**分步方式**（已经自己跑过 `trellis init` 的项目）：
 
 ```bash
 # 方式一：直接用 npm 上的版本（无需全局安装）
@@ -118,19 +118,24 @@ git clone https://github.com/luke8050/trellis-plus.git
 node trellis-plus/trellis-plus/trellis-plus.mjs apply <project> --all
 ```
 
-`<project>` 是包含 `.trellis/` 的目录，工具本身放哪都行（有 `.opencode/` 时同步处理 OpenCode 专属文件与补丁，否则跳过）。先看会改什么：
+`<project>` 是包含 `.trellis/` 的目录，工具本身放哪都行（自动探测已由 Trellis 初始化的 `.opencode/`、`.codex/`、`.omp/`、`.pi/` 并生成对应格式资产与补丁）。先看会改什么：
 
 ```bash
 npx @luke8050/trellis-plus apply <project> --dry-run
 ```
 
-装完**重启 OpenCode 会话**，让它重新读取 workflow / agents / skills。
+装完**重启你的 Agent 会话**，让它重新读取 workflow / agents / skills。
 
 ### 装了什么
 
-- 新增：`.trellis/plus/{gate.mjs,plus.config.json,templates/}`、`.trellis/spec/guides/`、`.opencode/agents/plus-design-reviewer.md`、`.opencode/skills/plus-{draft,test-gate,ocr-review,bugfix}/`、`.opencode/commands/plus-grill-design.md`
-- 打补丁：`workflow.md`（块级插入）、`task.py`（`start` 前置门禁）、`trellis-context.js`、`trellis-implement.md`（引导先读 `AGENTS.md` 编码规范） / `trellis-check.md`、`AGENTS.md`（编码规范块）、`.git/hooks/pre-commit`
-- 把 `.trellis/plus/` 与 `.opencode/` 的新增文件提交进仓库，队友不用装工具，直接 `node .trellis/plus/gate.mjs …`
+- 通用新增：`.trellis/plus/{gate.mjs,plus.config.json,templates/}`、`.trellis/spec/guides/`
+- 平台新增（按已探测平台自动渲染对应格式，多平台共用 `.agents/skills/` 自动去重）：
+  - **OpenCode**：`.opencode/agents/plus-design-reviewer.md`、`.opencode/skills/plus-{draft,test-gate,ocr-review,bugfix}/`、`.opencode/commands/plus-grill-design.md`
+  - **Codex CLI**：`.codex/agents/plus-design-reviewer.toml`、`.agents/skills/plus-{draft,test-gate,ocr-review,bugfix,grill-design}/SKILL.md`
+  - **OMP**：`.omp/agents/plus-design-reviewer.md`、`.omp/skills/plus-{draft,test-gate,ocr-review,bugfix}/`、`.omp/commands/plus-grill-design.md`
+  - **Pi**：`.pi/agents/plus-design-reviewer.md`、`.agents/skills/plus-{draft,test-gate,ocr-review,bugfix}/`、`.pi/prompts/plus-grill-design.md`
+- 打补丁：`workflow.md`（块级插入 + `planning`/`in_progress` 及 Codex `*-inline` breadcrumb）、`task.py`（`start` 前置门禁）、各平台 `trellis-{implement,check}.{md,toml}`、OpenCode `trellis-context.js` / OMP `extensions/trellis/index.ts` / Pi `extensions/trellis/index.ts`、`AGENTS.md`（编码规范块）、`.git/hooks/pre-commit`
+- 把 `.trellis/plus/` 与对应平台目录的新增文件提交进仓库，队友不用装工具，直接 `node .trellis/plus/gate.mjs …`
 
 ## 命令
 

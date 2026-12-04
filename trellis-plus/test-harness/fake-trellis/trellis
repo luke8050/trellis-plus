@@ -5,6 +5,126 @@
 #      FAKE_TRELLIS_FAIL_UPDATE=1 (update exits 1), FAKE_TRELLIS_TO (version written by update, default 0.6.17),
 #      FAKE_TRELLIS_TOUCH=<rel file> (update corrupts it), FAKE_TRELLIS_DELETE=<rel file> (update deletes it).
 [ -n "$FAKE_TRELLIS_LOG" ] && echo "trellis $*" >> "$FAKE_TRELLIS_LOG"
+
+write_codex_files() {
+  mkdir -p "$PWD/.codex/agents" "$PWD/.agents/skills/trellis-start"
+  cat > "$PWD/.codex/config.toml" <<'EOF'
+project_doc_fallback_filenames = ["AGENTS.md"]
+[agents]
+max_depth = 1
+EOF
+  cat > "$PWD/.codex/agents/trellis-implement.toml" <<'EOF'
+name = "trellis-implement"
+description = "Workspace-write Trellis implementer."
+sandbox_mode = "workspace-write"
+
+developer_instructions = """
+You are the Trellis implementer agent.
+"""
+EOF
+  cat > "$PWD/.codex/agents/trellis-check.toml" <<'EOF'
+name = "trellis-check"
+description = "Workspace-write Trellis reviewer."
+sandbox_mode = "workspace-write"
+
+developer_instructions = """
+You are the Trellis reviewer agent.
+"""
+EOF
+  cat > "$PWD/.agents/skills/trellis-start/SKILL.md" <<'EOF'
+---
+name: trellis-start
+description: "Start Trellis session"
+---
+# Start
+EOF
+}
+
+write_omp_files() {
+  mkdir -p "$PWD/.omp/agents" "$PWD/.omp/commands" "$PWD/.omp/skills/trellis-before-dev" "$PWD/.omp/extensions/trellis"
+  cat > "$PWD/.omp/agents/trellis-implement.md" <<'EOF'
+---
+name: trellis-implement
+description: |
+  Code implementation expert.
+tools: read, write, edit, bash, find, search, ast_grep, lsp
+model: pi/task
+---
+# Implement Agent
+EOF
+  cat > "$PWD/.omp/agents/trellis-check.md" <<'EOF'
+---
+name: trellis-check
+description: |
+  Code review expert.
+tools: read, write, edit, bash, find, search, ast_grep, lsp
+model: pi/task
+---
+# Check Agent
+EOF
+  cat > "$PWD/.omp/commands/trellis-continue.md" <<'EOF'
+---
+description: "Resume work on the current task."
+---
+# Continue
+EOF
+  cat > "$PWD/.omp/skills/trellis-before-dev/SKILL.md" <<'EOF'
+---
+name: trellis-before-dev
+description: "Before dev"
+---
+# Before Dev
+EOF
+  cat > "$PWD/.omp/extensions/trellis/index.ts" <<'EOF'
+type AgentType = "trellis-implement" | "trellis-check" | "trellis-research" | null;
+function taskContextJsonlNames(agentType?: AgentType): string[] {
+   if (agentType === "trellis-implement") return ["implement.jsonl"];
+   if (agentType === "trellis-check") return ["check.jsonl"];
+   if (agentType === "trellis-research") return [];
+   return ["implement.jsonl", "check.jsonl"];
+}
+const TRELLIS_AGENTS = new Set(["trellis-implement", "trellis-check", "trellis-research"]);
+EOF
+}
+
+write_pi_files() {
+  mkdir -p "$PWD/.pi/agents" "$PWD/.pi/prompts" "$PWD/.pi/extensions/trellis" "$PWD/.agents/skills/trellis-before-dev"
+  cat > "$PWD/.pi/agents/trellis-implement.md" <<'EOF'
+---
+name: trellis-implement
+description: |
+  Code implementation expert.
+tools: read, write, edit, bash, find, grep
+---
+# Implement Agent
+EOF
+  cat > "$PWD/.pi/agents/trellis-check.md" <<'EOF'
+---
+name: trellis-check
+description: |
+  Code review expert.
+tools: read, write, edit, bash, find, grep
+---
+# Check Agent
+EOF
+  cat > "$PWD/.pi/prompts/trellis-start.md" <<'EOF'
+# Start Session
+EOF
+  cat > "$PWD/.agents/skills/trellis-before-dev/SKILL.md" <<'EOF'
+---
+name: trellis-before-dev
+description: "Before dev"
+---
+# Before Dev
+EOF
+  cat > "$PWD/.pi/extensions/trellis/index.ts" <<'EOF'
+function normalizeAgent(agent: string | undefined): string {
+  const name = agent ?? "trellis-implement";
+  return name.startsWith("trellis-") ? name : `trellis-${name}`;
+}
+EOF
+}
+
 case "$1" in
   --version) echo "${FAKE_TRELLIS_VERSION:-0.6.17}"; exit 0 ;;
   init)
@@ -12,7 +132,9 @@ case "$1" in
     cp -R "$FAKE_TRELLIS_BASE/.trellis" "$PWD/" || exit 1
     [ -f "$FAKE_TRELLIS_BASE/AGENTS.md" ] && cp "$FAKE_TRELLIS_BASE/AGENTS.md" "$PWD/AGENTS.md"
     case " $* " in *" --opencode "*) cp -R "$FAKE_TRELLIS_BASE/.opencode" "$PWD/" || exit 1 ;; esac
-    case " $* " in *" --codex "*) mkdir -p "$PWD/.codex" ;; esac
+    case " $* " in *" --codex "*) write_codex_files ;; esac
+    case " $* " in *" --omp "*) write_omp_files ;; esac
+    case " $* " in *" --pi "*) write_pi_files ;; esac
     case " $* " in *" --claude "*) mkdir -p "$PWD/.claude" ;; esac
     exit 0 ;;
   update)
@@ -23,6 +145,9 @@ case "$1" in
     if [ -d "$PWD/.opencode" ]; then
       for f in .opencode/lib/trellis-context.js .opencode/agents/trellis-implement.md .opencode/agents/trellis-check.md; do cp "$FAKE_TRELLIS_BASE/$f" "$PWD/$f"; done
     fi
+    [ -f "$PWD/.codex/agents/trellis-implement.toml" ] && write_codex_files
+    [ -f "$PWD/.omp/agents/trellis-implement.md" ] && write_omp_files
+    [ -f "$PWD/.pi/agents/trellis-implement.md" ] && write_pi_files
     echo "${FAKE_TRELLIS_TO:-0.6.17}" > .trellis/.version
     [ -n "$FAKE_TRELLIS_TOUCH" ] && echo "corrupted by fake update" > "$PWD/$FAKE_TRELLIS_TOUCH"
     [ -n "$FAKE_TRELLIS_DELETE" ] && rm -f "$PWD/$FAKE_TRELLIS_DELETE"

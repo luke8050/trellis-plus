@@ -85,7 +85,7 @@ const DEFAULT_CONFIG = {
     maxRerun: 2, // first run is free; a rerun is allowed only after critical/high findings, at most this many times
     mode: "auto", // "auto": `ocr llm test` first, ocr when it works, otherwise delegation mode (the coding agent reviews the code itself) | "cli": ocr only (failure = error) | "delegate": never call ocr
     sourceGlobs: ["**/*.java", "**/*.kt", "**/*.groovy", "**/*.xml", "**/*.sql", "**/*.properties", "**/*.yml", "**/*.yaml"],
-    sourceExclude: ["**/target/**", "**/.trellis/**", "**/.opencode/**", "**/node_modules/**"],
+    sourceExclude: ["**/target/**", "**/.trellis/**", "**/.opencode/**", "**/.codex/**", "**/.omp/**", "**/.pi/**", "**/.agents/**", "**/node_modules/**"],
     blockingSeverities: ["critical", "high"], // may not be deferred; false-positive needs a code anchor
     background: true, // pass a short task summary to ocr via --background-file
     backgroundMaxChars: 3000,
@@ -1405,7 +1405,7 @@ function bugfixVerify(taskDir, cfg, opts = {}) {
   const secs = sectionsOf(stripComments(raw))
   const staged = !!opts.staged
   const base = typeof opts.base === "string" && opts.base ? opts.base : "HEAD"
-  const changed = changedFiles(base, staged).filter((f) => !/^\.(trellis|opencode)\//.test(f) && !/(^|\/)target\//.test(f))
+  const changed = changedFiles(base, staged).filter((f) => !/^\.(trellis|opencode|codex|omp|pi|agents)\//.test(f) && !/(^|\/)target\//.test(f))
   const changedSet = new Set(changed)
   const mode = cfg.bugfix.scopeLock
   rep.note(staged ? `staged: ${changed.length} file(s)` : `base=${base}, ${changed.length} changed file(s)`)
@@ -1569,7 +1569,7 @@ function cmdUsage(taskDir, opts, cfg) {
   if (opts.phase && opts.tokens) {
     const n = Number(String(opts.tokens).replace(/[,_]/g, ""))
     if (!Number.isFinite(n) || n < 0) fail2("--tokens must be a number")
-    if (!existsSync(f)) writeFileSync(f, "# Token 记录\n\n<!-- 人工从 opencode 会话界面读取，每个阶段结束记一行。目标是上限，未实测。OCR 不计入。 -->\n\n| 日期 | 阶段 | token | 备注 |\n| --- | --- | --- | --- |\n")
+    if (!existsSync(f)) writeFileSync(f, "# Token 记录\n\n<!-- 人工从当前 AI 会话界面读取，每个阶段结束记一行。目标是上限，未实测。OCR 不计入。 -->\n\n| 日期 | 阶段 | token | 备注 |\n| --- | --- | --- | --- |\n")
     const note = typeof opts.note === "string" ? opts.note.replace(/\|/g, "/") : ""
     appendFileSync(f, `| ${new Date().toISOString().slice(0, 10)} | ${String(opts.phase).replace(/\|/g, "/")} | ${n} | ${note} |\n`)
     console.log(`recorded ${n} tokens for "${opts.phase}"`)

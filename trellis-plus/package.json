@@ -1,7 +1,7 @@
 {
   "name": "@luke8050/trellis-plus",
-  "version": "3.2.1",
-  "description": "为 trellis init 过的 OpenCode 项目加一层确定性门禁与 S/M/L 分级流程",
+  "version": "3.3.0",
+  "description": "为 trellis init 过的多平台项目（OpenCode / Codex CLI / OMP / Pi）加一层确定性门禁与 S/M/L 分级流程",
   "type": "module",
   "bin": {
     "trellis-plus": "trellis-plus.mjs"
@@ -19,6 +19,9 @@
   "keywords": [
     "trellis",
     "opencode",
+    "codex",
+    "omp",
+    "pi",
     "workflow",
     "gate",
     "code-review"

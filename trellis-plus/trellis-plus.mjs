@@ -10,7 +10,7 @@
  *
  * Usage (the tool can live anywhere — pass the Trellis project path; no need to copy it into the project):
  *   node trellis-plus.mjs install [<project>] [-u <name>] [--<agent>...] [--agent <name>[,<name>...]] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]
- *                                          one command: pinned Trellis init (defaults to --opencode; accepts other Trellis agent flags e.g. --codex, --claude) + apply --all + doctor
+ *                                          one command: pinned Trellis init (defaults to --opencode; supports --opencode, --codex, --omp, --pi and other Trellis agent flags) + apply --all + doctor
  *   node trellis-plus.mjs update [<project>] [--dry-run] [--allow-version] [--allow-downgrade] [--trellis-pkg <spec>]
  *                                          upgrade an installed project: pinned `trellis update --force` + apply (previous options) + doctor;
  *                                          your spec/ tasks/ workspace/ .developer .current-task config.yaml are kept byte for byte
@@ -25,8 +25,8 @@
  *   node trellis-plus.mjs -h | --help
  *
  * <project> = the directory that contains .trellis/ (defaults to the current directory; `--root <project>` is accepted as an alias).
- * Run it after `trellis init` / `trellis update`. OpenCode-specific assets/patches under .opencode/ are applied when .opencode/ exists and skipped otherwise.
- * `--all` = hard gate + plugin patch + agent patch + git hook + coding rules (it rewrites .git/hooks/pre-commit, two agent files when .opencode/ exists, and appends a block to AGENTS.md).
+ * Run it after `trellis init` / `trellis update`. Platform-specific assets and patches are auto-detected and applied for OpenCode (.opencode/), Codex CLI (.codex/ + .agents/), OMP (.omp/), and Pi (.pi/ + .agents/); other Trellis platforms skip platform-specific assets while keeping .trellis/plus, workflow.md, hard gate, AGENTS.md, and git hook.
+ * `--all` = hard gate + plugin patch + agent patch + git hook + coding rules (it rewrites .git/hooks/pre-commit, detected platform agent/extension files, and appends a block to AGENTS.md).
  *
  * apply is idempotent. Re-run it (or `doctor --fix`) after every `trellis update`, because update may
  * replace workflow.md / task.py / plugin files / agent files that this tool patches.
@@ -120,18 +120,103 @@ const P = {
   workflow: ".trellis/workflow.md",
   config: ".trellis/config.yaml",
   taskpy: ".trellis/scripts/task.py",
-  ctxjs: ".opencode/lib/trellis-context.js",
   plusDir: ".trellis/plus",
   manifest: ".trellis/plus/manifest.json",
   backup: ".trellis/plus/backup",
 }
+
+const PLATFORMS = [
+  {
+    id: "opencode",
+    label: "OpenCode",
+    dir: ".opencode",
+    agentsDir: ".opencode/agents",
+    agentFormat: "opencode-md",
+    skillsDir: ".opencode/skills",
+    commandTarget: (name) => `.opencode/commands/${name}.md`,
+    commandFormat: "frontmatter-md",
+    patchAgentFiles: {
+      implement: ".opencode/agents/trellis-implement.md",
+      check: ".opencode/agents/trellis-check.md",
+    },
+    patchAgentFormat: "md-eof",
+    pluginPatch: "opencode-context",
+    pluginFile: ".opencode/lib/trellis-context.js",
+  },
+  {
+    id: "codex",
+    label: "Codex CLI",
+    dir: ".codex",
+    agentsDir: ".codex/agents",
+    agentFormat: "codex-toml",
+    skillsDir: ".agents/skills",
+    commandTarget: (name) => `.agents/skills/${name}/SKILL.md`,
+    commandFormat: "skill-md",
+    patchAgentFiles: {
+      implement: ".codex/agents/trellis-implement.toml",
+      check: ".codex/agents/trellis-check.toml",
+    },
+    patchAgentFormat: "toml-instructions",
+    pluginPatch: null,
+    pluginFile: null,
+  },
+  {
+    id: "omp",
+    label: "OMP",
+    dir: ".omp",
+    agentsDir: ".omp/agents",
+    agentFormat: "omp-md",
+    skillsDir: ".omp/skills",
+    commandTarget: (name) => `.omp/commands/${name}.md`,
+    commandFormat: "frontmatter-md",
+    patchAgentFiles: {
+      implement: ".omp/agents/trellis-implement.md",
+      check: ".omp/agents/trellis-check.md",
+    },
+    patchAgentFormat: "md-eof",
+    pluginPatch: "omp-extension",
+    pluginFile: ".omp/extensions/trellis/index.ts",
+  },
+  {
+    id: "pi",
+    label: "Pi",
+    dir: ".pi",
+    agentsDir: ".pi/agents",
+    agentFormat: "pi-md",
+    skillsDir: ".agents/skills",
+    commandTarget: (name) => `.pi/prompts/${name}.md`,
+    commandFormat: "plain-md",
+    patchAgentFiles: {
+      implement: ".pi/agents/trellis-implement.md",
+      check: ".pi/agents/trellis-check.md",
+    },
+    patchAgentFormat: "md-eof",
+    pluginPatch: "pi-extension",
+    pluginFile: ".pi/extensions/trellis/index.ts",
+  },
+]
+
+const KEEP_EMPTY_DIRS = new Set([
+  ".opencode", ".opencode/skills", ".opencode/agents", ".opencode/commands",
+  ".codex", ".codex/agents", ".agents", ".agents/skills",
+  ".omp", ".omp/agents", ".omp/skills", ".omp/commands",
+  ".pi", ".pi/agents", ".pi/prompts",
+  ".trellis", ".trellis/plus", ".trellis/spec", ".trellis/spec/guides",
+])
 
 // ───────────── tiny fs layer (dry-run aware) ─────────────
 
 const log = { ok: (m) => console.log(`  ✓ ${m}`), info: (m) => console.log(`  · ${m}`), warn: (m) => console.log(`  ! ${m}`), err: (m) => console.log(`  ✗ ${m}`) }
 const abs = (rel) => join(ROOT, rel)
 const exists = (rel) => existsSync(abs(rel))
-const hasOpencode = () => exists(".opencode")
+const isPlatformInitialized = (p) =>
+  exists(p.dir) && (
+    exists(p.patchAgentFiles.implement) ||
+    exists(p.patchAgentFiles.check) ||
+    (p.pluginFile !== null && exists(p.pluginFile))
+  )
+const detectPlatforms = () => PLATFORMS.filter(isPlatformInitialized)
+const platformNames = (ps) => ps.map((p) => p.label).join(" / ")
 const readRel = (rel) => (exists(rel) ? readFileSync(abs(rel), "utf8") : null)
 const sha = (s) => createHash("sha256").update(s).digest("hex")
 const stamp = new Date().toISOString().replace(/[:.]/g, "-")
@@ -156,21 +241,97 @@ function walk(dir, base = dir) {
   })
 }
 
+// ───────────── platform content renderers ─────────────
+
+function parseFrontmatter(raw) {
+  const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
+  if (!m) return { fm: "", description: "", body: raw }
+  const fm = m[1], body = m[2]
+  let description = ""
+  const lines = fm.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const dm = lines[i].match(/^description\s*:\s*(.*)$/)
+    if (!dm) continue
+    const val = dm[1].trim()
+    if (/^[|>][+-]?$/.test(val)) {
+      const parts = []
+      for (let j = i + 1; j < lines.length; j++) {
+        if (/^[ \t]+\S/.test(lines[j])) parts.push(lines[j].trim())
+        else if (lines[j].trim() === "") parts.push("")
+        else break
+      }
+      description = parts.join(" ").replace(/\s+/g, " ").trim()
+    } else {
+      description = val.replace(/^(['"])([\s\S]*)\1$/, "$2").trim()
+    }
+    break
+  }
+  return { fm, description, body }
+}
+
+const escapeTomlMultiline = (s) =>
+  s.replace(/\\/g, "\\\\").replace(/"{3,}/g, (m) => m.replace(/"/g, (ch, idx) => (idx % 2 === 1 ? '\\"' : ch)))
+
+function renderAgent(name, raw, format) {
+  if (format === "opencode-md") return raw
+  const { description, body } = parseFrontmatter(raw)
+  if (format === "omp-md") {
+    return `---\nname: ${name}\ndescription: |\n  ${description}\ntools: read, write, edit, bash, find, search, ast_grep, lsp\nmodel: pi/task\n---\n${body}`
+  }
+  if (format === "pi-md") {
+    return `---\nname: ${name}\ndescription: |\n  ${description}\ntools: read, write, edit, bash, find, grep\n---\n${body}`
+  }
+  if (format === "codex-toml") {
+    return `name = ${JSON.stringify(name)}\ndescription = ${JSON.stringify(description)}\nsandbox_mode = "workspace-write"\n\ndeveloper_instructions = """\n${escapeTomlMultiline(body.trimEnd())}\n"""\n`
+  }
+  throw new Error(`unknown agent format: ${format}`)
+}
+
+function renderCommand(name, raw, format) {
+  if (format === "frontmatter-md") return raw
+  const { description, body } = parseFrontmatter(raw)
+  const cleanBody = body.replace(/^\r?\n+/, "")
+  if (format === "plain-md") return cleanBody
+  if (format === "skill-md") {
+    const skillBody = cleanBody.replace(/Task:\s*\$ARGUMENTS\b/, "Task: the task specified by the user")
+    return `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${skillBody}`
+  }
+  throw new Error(`unknown command format: ${format}`)
+}
+
 // ───────────── managed (new) files ─────────────
 
-/** [assetRelPath, projectRelPath, createOnly] */
+/** [{ rel, content, createOnly }] — deduplicated across platforms sharing paths (e.g. .agents/skills/) */
 function managedFiles() {
-  const out = []
-  if (hasOpencode()) {
-    for (const f of walk(join(ASSETS, "agents"))) out.push([`agents/${f}`, `.opencode/agents/${f}`, false])
-    for (const f of walk(join(ASSETS, "skills"))) out.push([`skills/${f}`, `.opencode/skills/${f}`, false])
-    if (existsSync(join(ASSETS, "commands"))) for (const f of walk(join(ASSETS, "commands"))) out.push([`commands/${f}`, `.opencode/commands/${f}`, false])
+  const byRel = new Map()
+  const add = (rel, content, createOnly = false) => {
+    if (!byRel.has(rel)) byRel.set(rel, { rel, content, createOnly })
   }
-  for (const f of walk(join(ASSETS, "spec"))) out.push([`spec/${f}`, `.trellis/spec/guides/${f}`, false])
+  for (const p of detectPlatforms()) {
+    for (const f of walk(join(ASSETS, "agents"))) {
+      const name = f.replace(/\.md$/, "")
+      const raw = readFileSync(join(ASSETS, "agents", f), "utf8")
+      const ext = p.agentFormat === "codex-toml" ? ".toml" : ".md"
+      add(`${p.agentsDir}/${name}${ext}`, renderAgent(name, raw, p.agentFormat), false)
+    }
+    for (const f of walk(join(ASSETS, "skills"))) {
+      add(`${p.skillsDir}/${f}`, readFileSync(join(ASSETS, "skills", f), "utf8"), false)
+    }
+    if (existsSync(join(ASSETS, "commands"))) {
+      for (const f of walk(join(ASSETS, "commands"))) {
+        const name = f.replace(/\.md$/, "")
+        const raw = readFileSync(join(ASSETS, "commands", f), "utf8")
+        add(p.commandTarget(name), renderCommand(name, raw, p.commandFormat), false)
+      }
+    }
+  }
+  for (const f of walk(join(ASSETS, "spec"))) {
+    add(`.trellis/spec/guides/${f}`, readFileSync(join(ASSETS, "spec", f), "utf8"), false)
+  }
   for (const f of walk(join(ASSETS, "plus"))) {
-    out.push([`plus/${f}`, `.trellis/plus/${f}`, f === "plus.config.json"])
+    add(`.trellis/plus/${f}`, readFileSync(join(ASSETS, "plus", f), "utf8"), f === "plus.config.json")
   }
-  return out
+  return [...byRel.values()]
 }
 
 function loadManifest() {
@@ -179,8 +340,7 @@ function loadManifest() {
 
 function installFiles(manifest) {
   let created = 0, updated = 0, same = 0, kept = 0
-  for (const [a, rel, createOnly] of managedFiles()) {
-    const content = readFileSync(join(ASSETS, a), "utf8")
+  for (const { rel, content, createOnly } of managedFiles()) {
     const cur = readRel(rel)
     if (cur === null) { writeRel(rel, content); manifest.files[rel] = sha(content); created++; log.ok(`created ${rel}`); continue }
     if (cur === content) { manifest.files[rel] = sha(content); same++; continue }
@@ -203,7 +363,7 @@ function installFiles(manifest) {
 
 /** Files an older trellis-plus installed that this version no longer ships (v1.1: three reviewers, alignment skill, rubric, alignment template). */
 function pruneObsolete(manifest) {
-  const current = new Set(managedFiles().map(([, rel]) => rel))
+  const current = new Set(managedFiles().map((e) => e.rel))
   let removed = 0
   for (const rel of Object.keys(manifest.files)) {
     if (current.has(rel)) continue
@@ -220,7 +380,7 @@ function pruneObsolete(manifest) {
   if (removed) log.info(`${removed} obsolete file(s) from an older trellis-plus removed (copies in ${P.backup}/${stamp}/)`)
 }
 function pruneEmptyDirs(relDir) {
-  for (let d = relDir; d && d !== "." && ![".opencode", ".opencode/skills", ".opencode/agents", ".opencode/commands", ".trellis", ".trellis/plus", ".trellis/spec", ".trellis/spec/guides"].includes(d); d = dirname(d)) {
+  for (let d = relDir; d && d !== "." && !KEEP_EMPTY_DIRS.has(d); d = dirname(d)) {
     try { if (readdirSync(abs(d)).length === 0) rmSync(abs(d), { recursive: true }); else break } catch { break }
   }
 }
@@ -239,6 +399,11 @@ const BREADCRUMBS = {
   in_progress: [
     "[plus] After trellis-check: 2.4 `node ./.trellis/plus/gate.mjs test --task <TASK_DIR> --run`, then 2.5 `gate.mjs ocr --task <TASK_DIR> --run`. List findings + proposed fixes, edit only after the user confirms; triage each (critical/high: fix, or false-positive with `path:line`); rerun only to verify critical/high fixes (max 2; no --force without the user). Commit: the git hook re-checks.",
   ],
+}
+
+const OPTIONAL_BREADCRUMBS = {
+  "planning-inline": BREADCRUMBS.planning,
+  "in_progress-inline": BREADCRUMBS.in_progress,
 }
 
 function locateBefore(lines, headingRe) {
@@ -267,14 +432,20 @@ function patchWorkflow() {
     const offset = lines.slice(0, idx).reduce((n, l) => n + l.length + 1, 0)
     text = text.slice(0, offset) + block + text.slice(offset)
   }
-  for (const [status, lines] of Object.entries(BREADCRUMBS)) {
+  const injectBreadcrumb = (status, lines, required) => {
     const re = new RegExp(`(\\[workflow-state:${status}\\]\\n)([\\s\\S]*?)(\\n\\s*\\[/workflow-state:${status}\\])`)
-    if (!re.test(text)) { log.err(`[workflow-state:${status}] block not found — cannot add breadcrumb`); return false }
+    if (!re.test(text)) {
+      if (required) { log.err(`[workflow-state:${status}] block not found — cannot add breadcrumb`); return false }
+      return true
+    }
     text = text.replace(re, (_m, open, body, close) => {
       const kept = body.split("\n").filter((l) => !l.startsWith("[plus] ")).join("\n")
       return `${open}${kept}\n${lines.join("\n")}${close}`
     })
+    return true
   }
+  for (const [status, lines] of Object.entries(BREADCRUMBS)) if (!injectBreadcrumb(status, lines, true)) return false
+  for (const [status, lines] of Object.entries(OPTIONAL_BREADCRUMBS)) injectBreadcrumb(status, lines, false)
   if (text === orig) { log.info("workflow.md already up to date"); return true }
   backup(P.workflow); writeRel(P.workflow, text); log.ok("workflow.md patched (3 blocks + planning / in_progress breadcrumbs)")
   return true
@@ -324,17 +495,78 @@ const CTX_ORIG = "const TRELLIS_SUBAGENT_RE = /^trellis-(implement|check|researc
 const CTX_V11 = "const TRELLIS_SUBAGENT_RE = /^(?:trellis-(?:implement|check|research)|plus-(?:design-accuracy|req-coverage|impact-analysis))$/ // trellis-plus"
 const CTX_NEW = "const TRELLIS_SUBAGENT_RE = /^(?:trellis-(?:implement|check|research)|plus-design-reviewer)$/ // trellis-plus"
 
-function patchPlugin() {
-  const t = readRel(P.ctxjs)
-  if (t === null) { log.err(`${P.ctxjs} not found`); return false }
-  if (t.includes(CTX_NEW)) return true
-  if (t.includes(CTX_V11)) { writeIf(P.ctxjs, t.replace(CTX_V11, CTX_NEW)); log.ok("trellis-context.js: v1.1 reviewer pattern upgraded to plus-design-reviewer"); return true }
-  if (!t.includes(CTX_ORIG)) { log.err("trellis-context.js: TRELLIS_SUBAGENT_RE line not found — upstream changed; plugin NOT patched"); return false }
-  writeIf(P.ctxjs, t.replace(CTX_ORIG, CTX_NEW))
-  log.ok("trellis-context.js: plus reviewers excluded from the per-turn breadcrumb")
+const OMP_TYPE_ORIG = 'type AgentType = "trellis-implement" | "trellis-check" | "trellis-research" | null;'
+const OMP_TYPE_NEW = 'type AgentType = "trellis-implement" | "trellis-check" | "trellis-research" | "plus-design-reviewer" | null; // trellis-plus'
+const OMP_JSONL_ORIG = 'if (agentType === "trellis-research") return [];'
+const OMP_JSONL_NEW = 'if (agentType === "trellis-research" || agentType === "plus-design-reviewer") return []; // trellis-plus'
+const OMP_SET_ORIG = 'const TRELLIS_AGENTS = new Set(["trellis-implement", "trellis-check", "trellis-research"]);'
+const OMP_SET_NEW = 'const TRELLIS_AGENTS = new Set(["trellis-implement", "trellis-check", "trellis-research", "plus-design-reviewer"]); // trellis-plus'
+
+const PI_NORM_ORIG = 'return name.startsWith("trellis-") ? name : `trellis-${name}`;'
+const PI_NORM_NEW = 'return name.startsWith("trellis-") || name === "plus-design-reviewer" ? name : `trellis-${name}`; // trellis-plus'
+
+function patchOnePlugin(p) {
+  if (!p.pluginPatch || !p.pluginFile) return true
+  const t = readRel(p.pluginFile)
+  if (t === null) { log.err(`${p.pluginFile} not found`); return false }
+  if (p.pluginPatch === "opencode-context") {
+    if (t.includes(CTX_NEW)) return true
+    if (t.includes(CTX_V11)) { writeIf(p.pluginFile, t.replace(CTX_V11, CTX_NEW)); log.ok("trellis-context.js: v1.1 reviewer pattern upgraded to plus-design-reviewer"); return true }
+    if (!t.includes(CTX_ORIG)) { log.err("trellis-context.js: TRELLIS_SUBAGENT_RE line not found — upstream changed; plugin NOT patched"); return false }
+    writeIf(p.pluginFile, t.replace(CTX_ORIG, CTX_NEW))
+    log.ok("trellis-context.js: plus reviewers excluded from the per-turn breadcrumb")
+    return true
+  }
+  if (p.pluginPatch === "omp-extension") {
+    let nt = t
+    const pairs = [[OMP_TYPE_ORIG, OMP_TYPE_NEW, "AgentType"], [OMP_JSONL_ORIG, OMP_JSONL_NEW, "taskContextJsonlNames"], [OMP_SET_ORIG, OMP_SET_NEW, "TRELLIS_AGENTS"]]
+    for (const [orig, next, label] of pairs) {
+      if (nt.includes(next)) continue
+      if (!nt.includes(orig)) { log.err(`${p.pluginFile}: ${label} anchor not found — upstream changed; OMP extension NOT patched`); return false }
+      nt = nt.replace(orig, next)
+    }
+    if (nt !== t) { writeIf(p.pluginFile, nt); log.ok(`${p.pluginFile}: plus-design-reviewer recognized as pull-based subagent`) }
+    return true
+  }
+  if (p.pluginPatch === "pi-extension") {
+    if (t.includes(PI_NORM_NEW)) return true
+    if (!t.includes(PI_NORM_ORIG)) { log.err(`${p.pluginFile}: normalizeAgent anchor not found — upstream changed; Pi extension NOT patched`); return false }
+    writeIf(p.pluginFile, t.replace(PI_NORM_ORIG, PI_NORM_NEW))
+    log.ok(`${p.pluginFile}: normalizeAgent allows plus-design-reviewer`)
+    return true
+  }
   return true
 }
-const unpatchPlugin = () => { const t = readRel(P.ctxjs); if (t && (t.includes(CTX_NEW) || t.includes(CTX_V11))) { writeIf(P.ctxjs, t.replace(CTX_NEW, CTX_ORIG).replace(CTX_V11, CTX_ORIG)); log.ok("trellis-context.js restored") } }
+
+function pluginPatchedFor(p) {
+  if (!p.pluginPatch || !p.pluginFile) return true
+  const t = readRel(p.pluginFile) ?? ""
+  if (p.pluginPatch === "opencode-context") return t.includes(CTX_NEW)
+  if (p.pluginPatch === "omp-extension") return t.includes(OMP_TYPE_NEW) && t.includes(OMP_JSONL_NEW) && t.includes(OMP_SET_NEW)
+  if (p.pluginPatch === "pi-extension") return t.includes(PI_NORM_NEW)
+  return true
+}
+
+function patchPlugins(platforms = detectPlatforms()) {
+  let good = true
+  for (const p of platforms) {
+    if (p.pluginPatch) good = patchOnePlugin(p) && good
+  }
+  return good
+}
+
+function unpatchPlugins() {
+  for (const p of PLATFORMS) {
+    if (!p.pluginPatch || !p.pluginFile) continue
+    const t = readRel(p.pluginFile)
+    if (t === null) continue
+    let nt = t
+    if (p.pluginPatch === "opencode-context") nt = nt.replace(CTX_NEW, CTX_ORIG).replace(CTX_V11, CTX_ORIG)
+    else if (p.pluginPatch === "omp-extension") nt = nt.replace(OMP_TYPE_NEW, OMP_TYPE_ORIG).replace(OMP_JSONL_NEW, OMP_JSONL_ORIG).replace(OMP_SET_NEW, OMP_SET_ORIG)
+    else if (p.pluginPatch === "pi-extension") nt = nt.replace(PI_NORM_NEW, PI_NORM_ORIG)
+    if (nt !== t) { writeIf(p.pluginFile, nt); log.ok(`${p.pluginFile} restored`) }
+  }
+}
 
 const CFG_BLOCK = `# trellis-plus:begin context-injection
 context_injection:
@@ -363,33 +595,57 @@ function writeIf(rel, content) {
 
 // ───────────── agent prompts: mandatory-unit-test block (--patch-agents) ─────────────
 
-const AGENT_FILES = { implement: ".opencode/agents/trellis-implement.md", check: ".opencode/agents/trellis-check.md" }
 const AGENT_RE = new RegExp(`\\n${BEGIN("agent")}\\n[\\s\\S]*?\\n${END("agent")}\\n`)
-const agentBlock = (kind) => `\n${BEGIN("agent")}\n${readFileSync(join(ASSETS, "patches", `agent-${kind}.md`), "utf8").trimEnd()}\n${END("agent")}\n`
+const agentBlock = (kind, escapeToml = false) => {
+  const raw = readFileSync(join(ASSETS, "patches", `agent-${kind}.md`), "utf8").trimEnd()
+  return `\n${BEGIN("agent")}\n${escapeToml ? escapeTomlMultiline(raw) : raw}\n${END("agent")}\n`
+}
 
-/** Appends a managed block to the END of the agent file (frontmatter untouched), so revert is byte-exact. */
-function patchAgents() {
+/** Appends a managed block to the END of Markdown agents, or inside developer_instructions = """...""" for Codex TOML agents, so revert is byte-exact. */
+function patchAgents(platforms = detectPlatforms()) {
   let good = true
-  for (const [kind, rel] of Object.entries(AGENT_FILES)) {
-    const t = readRel(rel)
-    if (t === null) { log.err(`${rel} not found — agent patch skipped for it`); good = false; continue }
-    if (!t.startsWith("---")) { log.err(`${rel} has no frontmatter — refusing to patch (upstream changed?)`); good = false; continue }
-    const block = agentBlock(kind)
-    if (AGENT_RE.test(t)) {
-      const nt = t.replace(AGENT_RE, () => block)
-      if (nt !== t) { writeIf(rel, nt); log.ok(`${rel}: plus block updated`) }
-      continue
+  for (const p of platforms) {
+    const isToml = p.patchAgentFormat === "toml-instructions"
+    for (const [kind, rel] of Object.entries(p.patchAgentFiles)) {
+      const t = readRel(rel)
+      if (t === null) { log.err(`${rel} not found — agent patch skipped for it`); good = false; continue }
+      const block = agentBlock(kind, isToml)
+      if (isToml) {
+        const openMatch = t.match(/^developer_instructions\s*=\s*"""\r?\n/m)
+        if (!openMatch) { log.err(`${rel}: developer_instructions = """ anchor not found — refusing to patch (upstream changed?)`); good = false; continue }
+        const openEnd = openMatch.index + openMatch[0].length
+        const rest = t.slice(openEnd)
+        const closeMatch = rest.match(/\r?\n"""(?=[ \t]*(?:\r?\n|$))/)
+        if (!closeMatch) { log.err(`${rel}: closing """ for developer_instructions not found — refusing to patch`); good = false; continue }
+        if (AGENT_RE.test(t)) {
+          const nt = t.replace(AGENT_RE, () => block)
+          if (nt !== t) { writeIf(rel, nt); log.ok(`${rel}: plus block updated`) }
+          continue
+        }
+        const insertAt = openEnd + closeMatch.index + (closeMatch[0].startsWith("\r\n") ? 2 : 1)
+        writeIf(rel, t.slice(0, insertAt) + block + t.slice(insertAt))
+        log.ok(`${rel}: plus block added`)
+      } else {
+        if (!t.startsWith("---")) { log.err(`${rel} has no frontmatter — refusing to patch (upstream changed?)`); good = false; continue }
+        if (AGENT_RE.test(t)) {
+          const nt = t.replace(AGENT_RE, () => block)
+          if (nt !== t) { writeIf(rel, nt); log.ok(`${rel}: plus block updated`) }
+          continue
+        }
+        writeIf(rel, t + block)
+        log.ok(`${rel}: plus block added`)
+      }
     }
-    writeIf(rel, t + block)
-    log.ok(`${rel}: plus block added`)
   }
   return good
 }
-const agentsPatched = () => Object.values(AGENT_FILES).every((rel) => AGENT_RE.test(readRel(rel) ?? ""))
+const agentsPatchedFor = (p) => Object.values(p.patchAgentFiles).every((rel) => AGENT_RE.test(readRel(rel) ?? ""))
 function unpatchAgents() {
-  for (const rel of Object.values(AGENT_FILES)) {
-    const t = readRel(rel)
-    if (t && AGENT_RE.test(t)) { writeIf(rel, t.replace(AGENT_RE, "")); log.ok(`${rel} restored`) }
+  for (const p of PLATFORMS) {
+    for (const rel of Object.values(p.patchAgentFiles)) {
+      const t = readRel(rel)
+      if (t && AGENT_RE.test(t)) { writeIf(rel, t.replace(AGENT_RE, "")); log.ok(`${rel} restored`) }
+    }
   }
 }
 
@@ -525,7 +781,9 @@ function preflight() {
   if (!existsSync(ROOT) || !statSync(ROOT).isDirectory()) { log.err(`project path does not exist or is not a directory: ${ROOT}`); return false }
   if (Number(process.versions.node.split(".")[0]) < 18) { log.err(`Node ${process.versions.node} < 18`); ok = false }
   if (!exists(P.workflow) || !exists(".trellis/scripts/task.py")) { log.err(`${ROOT} is not a Trellis project (run \`trellis init\` first)`); ok = false }
-  if (!hasOpencode()) log.info(".opencode/ not found — OpenCode-specific assets and patches (.opencode/) will be skipped")
+  const platforms = detectPlatforms()
+  if (platforms.length) log.info(`platforms: ${platformNames(platforms)}`)
+  else log.info("no supported platform directory detected (.opencode/, .codex/, .omp/, .pi/) — platform-specific assets and patches will be skipped")
   const ver = (readRel(".trellis/.version") ?? "").trim()
   log.info(`project: ${ROOT}  (trellis ${ver || "?"}, trellis-plus ${TOOL_VERSION})`)
   if (ver && ver !== TRELLIS_PIN && !versionWarned) { versionWarned = true; log.warn(`this trellis-plus is tested with Trellis ${TRELLIS_PIN}, the project has ${ver}: patch anchors may not match (a missing anchor aborts that patch with an error)`) }
@@ -564,18 +822,20 @@ function cmdApply() {
     gitHook: ALL || flag("git-hook") || !!prev.gitHook,
     codingRules: !NO_RULES && (ALL || flag("coding-rules") || prev.codingRules === true || (UPDATING && prev.codingRules === undefined)),
   }
+  const platforms = detectPlatforms()
   installFiles(manifest)
   stampVersion()
   let good = patchWorkflow()
   if (opts.hardGate) good = patchTaskPy() && good; else if (exists(P.taskpy)) log.info("hard gate not enabled (add --hard-gate to make `task.py start` enforce the tier gates)")
   if (opts.patchPlugin) {
-    if (hasOpencode()) good = patchPlugin() && good
-    else log.info("trellis-context.js patch skipped (.opencode/ not found)")
+    const withPlugin = platforms.filter((p) => p.pluginPatch)
+    if (withPlugin.length) good = patchPlugins(withPlugin) && good
+    else log.info("plugin / extension patch skipped (no detected platform requires it)")
   }
   if (opts.tuneContext) good = patchConfig() && good
   if (opts.patchAgents) {
-    if (hasOpencode()) good = patchAgents() && good
-    else log.info("agent prompts patch skipped (.opencode/ not found)")
+    if (platforms.length) good = patchAgents(platforms) && good
+    else log.info("agent prompts patch skipped (no supported platform detected)")
   } else log.info("agent prompts untouched (add --patch-agents so trellis-implement/trellis-check always get the unit-test rules)")
   if (opts.gitHook) good = installHook(manifest) && good; else log.info("git hook not installed (add --git-hook for the commit-time safety net)")
   if (opts.codingRules) good = patchRules(manifest) && good
@@ -585,7 +845,7 @@ function cmdApply() {
   manifest.options = opts
   if (!DRY) writeRel(P.manifest, JSON.stringify(manifest, null, 2) + "\n")
   if (!DRY) pruneSnapshots()
-  console.log(good ? (hasOpencode() ? "\nDone. Restart your OpenCode session so it re-reads workflow.md / agents / skills." : "\nDone. Restart your agent session so it re-reads workflow.md.") : "\nFinished with problems (see above).")
+  console.log(good ? (platforms.length ? `\nDone. Restart your ${platformNames(platforms)} session so it re-reads workflow.md / agents / skills.` : "\nDone. Restart your agent session so it re-reads workflow.md.") : "\nFinished with problems (see above).")
   if (good && !DRY) console.log(`Verify:  node ${selfRel()} doctor ${shq(ROOT)}\nGates:   cd ${shq(ROOT)} && node .trellis/plus/gate.mjs --help`)
   return good ? 0 : 1
 }
@@ -595,12 +855,12 @@ function cmdDoctor() {
   if (!preflight()) return 2
   const manifest = loadManifest()
   const problems = []
-  for (const [a, rel, createOnly] of managedFiles()) {
+  for (const { rel, content, createOnly } of managedFiles()) {
     const cur = readRel(rel)
     if (cur === null) problems.push(`missing file ${rel}`)
-    else if (!createOnly && cur !== readFileSync(join(ASSETS, a), "utf8")) {
+    else if (!createOnly && cur !== content) {
       // a local edit that apply/update deliberately kept leaves <file>.plus-new next to it: known and intended, not a fault
-      if (exists(rel + ".plus-new") && readRel(rel + ".plus-new") === readFileSync(join(ASSETS, a), "utf8")) log.warn(`${rel}: your local edit is kept; the current version is in ${rel}.plus-new — merge it when you want`)
+      if (exists(rel + ".plus-new") && readRel(rel + ".plus-new") === content) log.warn(`${rel}: your local edit is kept; the current version is in ${rel}.plus-new — merge it when you want`)
       else problems.push(`file differs from this tool version: ${rel}`)
     }
   }
@@ -610,11 +870,24 @@ function cmdDoctor() {
     const m = wf.match(new RegExp(`\\[workflow-state:${s}\\]\\n([\\s\\S]*?)\\n\\s*\\[/workflow-state:${s}\\]`))
     if (!m || !m[1].includes("[plus] ")) problems.push(`breadcrumb [workflow-state:${s}] has no [plus] lines`)
   }
+  for (const s of Object.keys(OPTIONAL_BREADCRUMBS)) {
+    const m = wf.match(new RegExp(`\\[workflow-state:${s}\\]\\n([\\s\\S]*?)\\n\\s*\\[/workflow-state:${s}\\]`))
+    if (m && !m[1].includes("[plus] ")) problems.push(`breadcrumb [workflow-state:${s}] has no [plus] lines`)
+  }
   const o = manifest.options ?? {}
+  const platforms = detectPlatforms()
   if (o.hardGate && !TASKPY_RE.test(readRel(P.taskpy) ?? "")) problems.push("task.py hard gate missing")
-  if (o.patchPlugin && hasOpencode() && !(readRel(P.ctxjs) ?? "").includes(CTX_NEW)) problems.push("trellis-context.js patch missing")
+  if (o.patchPlugin) {
+    for (const p of platforms) {
+      if (p.pluginPatch && !pluginPatchedFor(p)) problems.push(`${p.pluginFile} patch missing`)
+    }
+  }
   if (o.tuneContext && !CFG_RE.test(readRel(P.config) ?? "")) problems.push("config.yaml context_injection block missing")
-  if (o.patchAgents && hasOpencode() && !agentsPatched()) problems.push("trellis-implement / trellis-check plus block missing (trellis update replaced it?)")
+  if (o.patchAgents) {
+    for (const p of platforms) {
+      if (!agentsPatchedFor(p)) problems.push(`${p.label} trellis-implement / trellis-check plus block missing (trellis update replaced it?)`)
+    }
+  }
   if (o.codingRules && !rulesPatched()) problems.push("AGENTS.md coding-rules block missing or outdated (trellis update replaced it?)")
   if (o.gitHook) {
     const st = hookState()
@@ -791,7 +1064,8 @@ function cmdInstall() {
   if (d !== 0) return d
   if (!gitInfo()) log.warn("not a git repository: the pre-commit hook was skipped (git init, then re-run install, or pass --git-init)")
   const installedVer = (readRel(".trellis/.version") ?? "").trim() || TRELLIS_PIN
-  console.log(`\nInstalled: Trellis ${installedVer} + trellis-plus ${TOOL_VERSION}. ${hasOpencode() ? "Restart your OpenCode session." : "Restart your agent session."}`)
+  const platforms = detectPlatforms()
+  console.log(`\nInstalled: Trellis ${installedVer} + trellis-plus ${TOOL_VERSION}. ${platforms.length ? `Restart your ${platformNames(platforms)} session.` : "Restart your agent session."}`)
   return 0
 }
 
@@ -928,7 +1202,8 @@ function cmdUpdate() {
   const d = cmdDoctor()
   if (d !== 0) return d
   const upstreamBackup = existsSync(abs(".trellis")) ? readdirSync(abs(".trellis")).filter((n) => n.startsWith(".backup-")).sort().pop() : null
-  console.log(`\nUpdated: Trellis ${projVer || "?"} -> ${newVer || TRELLIS_PIN}, trellis-plus ${fromPlus} -> ${TOOL_VERSION}. ${hasOpencode() ? "Restart your OpenCode session." : "Restart your agent session."}`)
+  const platforms = detectPlatforms()
+  console.log(`\nUpdated: Trellis ${projVer || "?"} -> ${newVer || TRELLIS_PIN}, trellis-plus ${fromPlus} -> ${TOOL_VERSION}. ${platforms.length ? `Restart your ${platformNames(platforms)} session.` : "Restart your agent session."}`)
   console.log(`Backups: ${relative(ROOT, snapDir) || snapDir} (your protected files)${upstreamBackup ? `, .trellis/${upstreamBackup}/ (files Trellis overwrote)` : ""}, ${P.backup}/${stamp}/ (files trellis-plus overwrote)`)
   return 0
 }
@@ -936,7 +1211,7 @@ function cmdUpdate() {
 function cmdRevert() {
   console.log("trellis-plus revert")
   const m0 = loadManifest()
-  unpatchWorkflow(); unpatchTaskPy(); unpatchPlugin(); unpatchConfig(); unpatchAgents(); unpatchRules(m0); uninstallHook(m0)
+  unpatchWorkflow(); unpatchTaskPy(); unpatchPlugins(); unpatchConfig(); unpatchAgents(); unpatchRules(m0); uninstallHook(m0)
   if (flag("purge")) {
     const m = loadManifest()
     for (const rel of Object.keys(m.files)) if (!rel.endsWith("plus.config.json") && exists(rel)) { if (!DRY) { rmSync(abs(rel)); pruneEmptyDirs(dirname(rel)) } log.ok(`removed ${rel}`) }

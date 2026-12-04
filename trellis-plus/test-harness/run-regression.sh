@@ -248,8 +248,9 @@ LAST="$(grep -c 'plus-design-accuracy' "$W1/.opencode/lib/trellis-context.js")";
 bc_check() { python3 - "$1" <<'PY'
 import re, sys
 t = open(sys.argv[1], encoding="utf8").read(); bad = 0
-for status, steps in (("planning", ("1.6", "1.7")), ("in_progress", ("2.4", "2.5"))):
+for status, steps in (("planning", ("1.6", "1.7")), ("in_progress", ("2.4", "2.5")), ("planning-inline", ("1.6", "1.7")), ("in_progress-inline", ("2.4", "2.5"))):
     m = re.search(r"\[workflow-state:%s\]\n(.*?)\n\s*\[/workflow-state:%s\]" % (status, status), t, re.S)
+    if not m and status.endswith("-inline"): continue
     plus = [l for l in m.group(1).split("\n") if l.startswith("[plus] ")]
     n = sum(len(l) for l in plus)
     print("%s: %d [plus] line(s), %d chars" % (status, len(plus), n))
@@ -262,9 +263,9 @@ PY
 }
 check "breadcrumb: [plus] lines <= 400 chars per block, no HTML comment, required steps present" 0 "^in_progress: 1 \[plus\] line" bc_check "$W1/.trellis/workflow.md"
 show 4
-cp "$W1/.trellis/workflow.md" "$WORK/wf.bad"; edit "$WORK/wf.bad" "[plus] After trellis-check:" "[plus] $(printf 'x%.0s' $(seq 1 120)) After trellis-check:"
+cp "$W1/.trellis/workflow.md" "$WORK/wf.bad"; edit "$WORK/wf.bad" "[plus] After trellis-check:" "[plus] $(printf 'x%.0s' $(seq 1 120)) After trellis-check:" 2
 check "breadcrumb check REJECTS an over-long [plus] line (reverse control)" 1 "TOO LONG" bc_check "$WORK/wf.bad"
-cp "$W1/.trellis/workflow.md" "$WORK/wf.bad2"; edit "$WORK/wf.bad2" "2.5 \`gate.mjs ocr" "2.x \`gate.mjs ocr"
+cp "$W1/.trellis/workflow.md" "$WORK/wf.bad2"; edit "$WORK/wf.bad2" "2.5 \`gate.mjs ocr" "2.x \`gate.mjs ocr" 2
 check "breadcrumb check REJECTS a required step without a breadcrumb line (reverse control)" 1 "step 2.5 has no breadcrumb" bc_check "$WORK/wf.bad2"
 # v1.1 -> v2 upgrade (needs the v1.1 sources)
 if [ -n "$V11_TOOL" ] && [ -f "$V11_TOOL/trellis-plus.mjs" ]; then
@@ -1840,9 +1841,9 @@ q_trellis_only_ok() {
   qi node "$t/trellis-plus.mjs" install "$d" -u luke >/dev/null 2>&1 && [ ! -s "$QLOG" ] && [ ! -e "$d/.opencode" ]
 }
 check "trellis-only check helper holds" 0 - q_trellis_only_ok "$TOOL"
-reverse_file "hasTrellis checks only .trellis" trellis-plus.mjs 1 'const needInit = !hasTrellis' 'const needInit = !hasTrellis || !hasOpencode()' q_trellis_only_ok
+reverse_file "hasTrellis checks only .trellis" trellis-plus.mjs 1 'const needInit = !hasTrellis' 'const needInit = !hasTrellis || !detectPlatforms().length' q_trellis_only_ok
 
-# --- install --codex on empty dir
+# --- install --codex on empty dir (first-class platform: TOML agents + .agents/skills/)
 QCD="$WORK/q-codex-dry"; mkdir -p "$QCD"; : > "$QLOG"
 check "dry-run with --codex prints init --codex plan" 0 "plan: .*init --codex -u luke -y" qi $INST "$QCD" --codex -u luke --dry-run
 hasnt "...and does not pass --opencode" "--opencode"
@@ -1850,10 +1851,64 @@ QCX="$WORK/q-codex"; mkdir -p "$QCX"; : > "$QLOG"
 check "install --codex on empty dir exits 0" 0 "Installed: Trellis 0.6.17 \+ trellis-plus $TVER_RE" qi $INST "$QCX" --codex -u luke
 grep -q "init --codex -u luke -y" "$QLOG" && ! grep -q -- "--opencode" "$QLOG" && ok "init got --codex -u luke -y without --opencode" || { bad "init got --codex -u luke -y without --opencode"; cat "$QLOG"; }
 [ -d "$QCX/.trellis" ] && [ -d "$QCX/.codex" ] && [ ! -e "$QCX/.opencode" ] && ok ".trellis/ and .codex/ exist, .opencode/ does not" || bad ".trellis/ and .codex/ exist, .opencode/ does not"
+[ -f "$QCX/.codex/agents/plus-design-reviewer.toml" ] && [ -f "$QCX/.agents/skills/plus-draft/SKILL.md" ] && [ -f "$QCX/.agents/skills/plus-grill-design/SKILL.md" ] && ok "codex install created TOML reviewer and .agents/skills/* (including plus-grill-design skill)" || bad "codex install created TOML reviewer and .agents/skills/*"
+grep -q "trellis-plus:begin:agent" "$QCX/.codex/agents/trellis-implement.toml" && grep -q "trellis-plus:begin:agent" "$QCX/.codex/agents/trellis-check.toml" && ok "codex install patched trellis-{implement,check}.toml" || bad "codex install patched trellis-{implement,check}.toml"
+python3 - "$QCX/.codex/agents/plus-design-reviewer.toml" "$QCX/.codex/agents/trellis-implement.toml" "$QCX/.codex/agents/trellis-check.toml" <<'PY' && ok "all Codex .toml agent files parse cleanly" || bad "Codex .toml parse failed"
+import sys
+try:
+    import tomllib
+except ImportError:
+    sys.exit(0)
+for p in sys.argv[1:]:
+    d = tomllib.loads(open(p, encoding="utf8").read())
+    assert d.get("name") and d.get("developer_instructions")
+PY
 [ -f "$QCX/.trellis/plus/gate.mjs" ] && grep -q "trellis-plus" "$QCX/.trellis/scripts/task.py" && grep -q "trellis-plus:begin:rules" "$QCX/AGENTS.md" && ok "codex install wrote gate.mjs, task.py hard gate and AGENTS.md" || bad "codex install wrote gate.mjs, task.py hard gate and AGENTS.md"
+grep -q "\[plus\]" <(sed -n '/\[workflow-state:planning-inline\]/,/\[\/workflow-state:planning-inline\]/p' "$QCX/.trellis/workflow.md") && ok "workflow.md planning-inline breadcrumb patched for Codex inline mode" || bad "workflow.md planning-inline breadcrumb patched"
 check "doctor passes after install --codex" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QCX"
 check "install --codex again is idempotent" 0 "0 created, 0 updated" qi $INST "$QCX"
 [ "$(grep -c '^trellis init' "$QLOG")" = 1 ] && ok "second install on codex project did not run init again" || bad "second install on codex project did not run init again"
+node "$TOOL/trellis-plus.mjs" revert "$QCX" --purge >/dev/null 2>&1
+[ ! -e "$QCX/.codex/agents/plus-design-reviewer.toml" ] && [ ! -e "$QCX/.agents/skills/plus-draft" ] && [ -d "$QCX/.agents/skills/trellis-start" ] && ! grep -q "trellis-plus" "$QCX/.codex/agents/trellis-implement.toml" && ok "codex revert --purge removes plus files, restores .toml, keeps .agents/skills/trellis-start" || bad "codex revert --purge"
+
+# --- install --omp on empty dir
+QOMP="$WORK/q-omp"; mkdir -p "$QOMP"; : > "$QLOG"
+check "install --omp on empty dir exits 0" 0 "Installed: Trellis 0.6.17 \+ trellis-plus $TVER_RE" qi $INST "$QOMP" --omp -u luke
+[ -f "$QOMP/.omp/agents/plus-design-reviewer.md" ] && [ -f "$QOMP/.omp/skills/plus-draft/SKILL.md" ] && [ -f "$QOMP/.omp/commands/plus-grill-design.md" ] && ok "omp install created agent, skills, and command" || bad "omp install created agent, skills, and command"
+grep -q "plus-design-reviewer" "$QOMP/.omp/extensions/trellis/index.ts" && grep -q 'agentType === "plus-design-reviewer") return \[\]' "$QOMP/.omp/extensions/trellis/index.ts" && ok "omp extension patched (TRELLIS_AGENTS + taskContextJsonlNames)" || bad "omp extension patched"
+grep -q "trellis-plus:begin:agent" "$QOMP/.omp/agents/trellis-implement.md" && ok "omp trellis-implement.md patched" || bad "omp trellis-implement.md patched"
+check "doctor passes after install --omp" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QOMP"
+node "$TOOL/trellis-plus.mjs" revert "$QOMP" --purge >/dev/null 2>&1
+! grep -q "plus-design-reviewer" "$QOMP/.omp/extensions/trellis/index.ts" && ! grep -q "trellis-plus" "$QOMP/.omp/agents/trellis-implement.md" && [ -d "$QOMP/.omp/skills" ] && ok "omp revert --purge restores index.ts and agent files cleanly" || bad "omp revert --purge"
+
+# --- install --pi on empty dir
+QPI="$WORK/q-pi"; mkdir -p "$QPI"; : > "$QLOG"
+check "install --pi on empty dir exits 0" 0 "Installed: Trellis 0.6.17 \+ trellis-plus $TVER_RE" qi $INST "$QPI" --pi -u luke
+[ -f "$QPI/.pi/agents/plus-design-reviewer.md" ] && [ -f "$QPI/.agents/skills/plus-draft/SKILL.md" ] && [ -f "$QPI/.pi/prompts/plus-grill-design.md" ] && ok "pi install created agent, .agents/skills/*, and .pi/prompts/plus-grill-design.md" || bad "pi install created files"
+! head -1 "$QPI/.pi/prompts/plus-grill-design.md" | grep -q '^---$' && ok "pi prompt strips YAML frontmatter" || bad "pi prompt strips YAML frontmatter"
+grep -q 'name === "plus-design-reviewer"' "$QPI/.pi/extensions/trellis/index.ts" && ok "pi extension normalizeAgent patched for plus-design-reviewer" || bad "pi extension normalizeAgent patched"
+grep -q "trellis-plus:begin:agent" "$QPI/.pi/agents/trellis-implement.md" && ok "pi trellis-implement.md patched" || bad "pi trellis-implement.md patched"
+check "doctor passes after install --pi" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QPI"
+node "$TOOL/trellis-plus.mjs" revert "$QPI" --purge >/dev/null 2>&1
+! grep -q "plus-design-reviewer" "$QPI/.pi/extensions/trellis/index.ts" && ! grep -q "trellis-plus" "$QPI/.pi/agents/trellis-implement.md" && [ ! -e "$QPI/.pi/prompts/plus-grill-design.md" ] && [ -f "$QPI/.pi/prompts/trellis-start.md" ] && ok "pi revert --purge restores index.ts, agents, and preserves trellis-start.md" || bad "pi revert --purge"
+
+# --- multi-platform --codex --pi (shared .agents/skills/ deduplication + revert)
+QCPI="$WORK/q-codex-pi"; mkdir -p "$QCPI"; : > "$QLOG"
+check "install --codex --pi exits 0" 0 "Installed: Trellis 0.6.17 \+ trellis-plus $TVER_RE" qi $INST "$QCPI" --codex --pi -u luke
+[ -f "$QCPI/.codex/agents/plus-design-reviewer.toml" ] && [ -f "$QCPI/.pi/agents/plus-design-reviewer.md" ] && [ -f "$QCPI/.agents/skills/plus-draft/SKILL.md" ] && [ -f "$QCPI/.agents/skills/plus-grill-design/SKILL.md" ] && [ -f "$QCPI/.pi/prompts/plus-grill-design.md" ] && ok "--codex --pi installed both platforms and deduplicated .agents/skills/" || bad "--codex --pi installed both platforms"
+check "doctor passes after install --codex --pi" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QCPI"
+check "re-running install --codex --pi is idempotent" 0 "0 created, 0 updated" qi $INST "$QCPI"
+
+# --- unsupported platform (--claude): gracefully skips platform-specific assets
+QCL="$WORK/q-claude"; mkdir -p "$QCL"; : > "$QLOG"
+check "install --claude (unsupported adapter) exits 0" 0 "Installed: Trellis 0.6.17 \+ trellis-plus $TVER_RE" qi $INST "$QCL" --claude -u luke
+[ -d "$QCL/.claude" ] && [ ! -e "$QCL/.opencode" ] && [ -f "$QCL/.trellis/plus/gate.mjs" ] && ok "--claude skipped platform assets while installing .trellis/plus" || bad "--claude fallback"
+check "doctor passes after install --claude" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QCL"
+
+# --- stray non-Trellis .codex/ directory alongside .opencode/ must not cause false-positive detection
+QSTRAY="$WORK/q-stray-codex"; fresh "$QSTRAY"; mkdir -p "$QSTRAY/.codex"; echo 'model = "o3"' > "$QSTRAY/.codex/config.toml"
+check "stray user .codex/ without Trellis agents does not break apply or doctor" 0 "everything in place" bash -c "node '$TOOL/trellis-plus.mjs' apply '$QSTRAY' --all >/dev/null && node '$TOOL/trellis-plus.mjs' doctor '$QSTRAY'"
+[ ! -e "$QSTRAY/.codex/agents/plus-design-reviewer.toml" ] && ok "...and did not inject Trellis files into stray .codex/" || bad "stray .codex/ polluted"
 
 # --- install --agent / multi-agent / invalid --agent
 QAG="$WORK/q-agent-codex"; mkdir -p "$QAG"; : > "$QLOG"
@@ -1867,7 +1922,7 @@ check "install --agent=codex,claude --dry-run passes both flags" 0 "plan: .*init
 
 QOC="$WORK/q-opencode-codex"; mkdir -p "$QOC"; : > "$QLOG"
 check "install --opencode --codex exits 0" 0 "Installed: Trellis 0.6.17" qi $INST "$QOC" --opencode --codex -u luke
-grep -q "init --opencode --codex -u luke -y" "$QLOG" && [ -d "$QOC/.opencode" ] && [ -d "$QOC/.codex" ] && [ -f "$QOC/.opencode/agents/plus-design-reviewer.md" ] && ok "multi-agent install created both .opencode/ and .codex/ with OpenCode assets" || { bad "multi-agent install created both .opencode/ and .codex/ with OpenCode assets"; cat "$QLOG"; }
+grep -q "init --opencode --codex -u luke -y" "$QLOG" && [ -d "$QOC/.opencode" ] && [ -d "$QOC/.codex" ] && [ -f "$QOC/.opencode/agents/plus-design-reviewer.md" ] && [ -f "$QOC/.codex/agents/plus-design-reviewer.toml" ] && ok "multi-agent install created both .opencode/ and .codex/ assets" || { bad "multi-agent install created both .opencode/ and .codex/ assets"; cat "$QLOG"; }
 check "doctor passes after multi-agent install" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$QOC"
 
 QBAD="$WORK/q-agent-bad"; mkdir -p "$QBAD"
@@ -2030,14 +2085,32 @@ check "update: an old manifest (no coding-rules option) gets the rules" 0 - r_up
 check "update: the rules stay, exactly one block" 0 - r_update_keeps "$TOOL"
 reverse_file "update defaults the rules on for an old manifest" trellis-plus.mjs 1 ' || (UPDATING && prev.codingRules === undefined)' '' r_update_default
 
-# --- update on a .trellis-only (non-OpenCode) project
+# --- update on non-OpenCode platforms (--codex, --omp, --pi, and unsupported --claude)
 RCX="$WORK/r-codex-upd"; mkdir -p "$RCX"; : > "$RLOG"
 ri node "$TOOL/trellis-plus.mjs" install "$RCX" --codex -u luke >/dev/null 2>&1
 mkdir -p "$RCX/.trellis/spec/backend"
 echo "codex spec rule" > "$RCX/.trellis/spec/backend/rule.md"
-check "update on .trellis-only (--codex) project exits 0" 0 "Updated: Trellis 0\.6\.17 -> 0\.6\.17" ri $UPD "$RCX"
-[ "$(cat "$RCX/.trellis/spec/backend/rule.md")" = "codex spec rule" ] && [ ! -e "$RCX/.opencode" ] && ok "...protected spec kept and .opencode/ not created" || bad "...protected spec kept and .opencode/ not created"
-check "doctor passes after update on .trellis-only project" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$RCX"
+check "update on --codex project exits 0" 0 "Updated: Trellis 0\.6\.17 -> 0\.6\.17" ri $UPD "$RCX"
+[ "$(cat "$RCX/.trellis/spec/backend/rule.md")" = "codex spec rule" ] && [ ! -e "$RCX/.opencode" ] && grep -q "trellis-plus:begin:agent" "$RCX/.codex/agents/trellis-implement.toml" && ok "...protected spec kept, .opencode/ not created, Codex TOML re-patched" || bad "...codex update state"
+check "doctor passes after update on --codex project" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$RCX"
+
+ROMP="$WORK/r-omp-upd"; mkdir -p "$ROMP"; : > "$RLOG"
+ri node "$TOOL/trellis-plus.mjs" install "$ROMP" --omp -u luke >/dev/null 2>&1
+check "update on --omp project re-patches extension and agents" 0 "Updated: Trellis 0\.6\.17 -> 0\.6\.17" ri $UPD "$ROMP"
+grep -q "plus-design-reviewer" "$ROMP/.omp/extensions/trellis/index.ts" && grep -q "trellis-plus:begin:agent" "$ROMP/.omp/agents/trellis-implement.md" && ok "...OMP extension and agents re-patched" || bad "...OMP update state"
+check "doctor passes after update on --omp project" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$ROMP"
+
+RPI="$WORK/r-pi-upd"; mkdir -p "$RPI"; : > "$RLOG"
+ri node "$TOOL/trellis-plus.mjs" install "$RPI" --pi -u luke >/dev/null 2>&1
+check "update on --pi project re-patches extension and agents" 0 "Updated: Trellis 0\.6\.17 -> 0\.6\.17" ri $UPD "$RPI"
+grep -q 'name === "plus-design-reviewer"' "$RPI/.pi/extensions/trellis/index.ts" && grep -q "trellis-plus:begin:agent" "$RPI/.pi/agents/trellis-implement.md" && ok "...Pi extension and agents re-patched" || bad "...Pi update state"
+check "doctor passes after update on --pi project" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$RPI"
+
+RCL="$WORK/r-claude-upd"; mkdir -p "$RCL"; : > "$RLOG"
+ri node "$TOOL/trellis-plus.mjs" install "$RCL" --claude -u luke >/dev/null 2>&1
+check "update on .trellis-only (--claude) project exits 0" 0 "Updated: Trellis 0\.6\.17 -> 0\.6\.17" ri $UPD "$RCL"
+[ ! -e "$RCL/.opencode" ] && ok "...no .opencode/ created on --claude project" || bad "...claude update state"
+check "doctor passes after update on --claude project" 0 "everything in place" node "$TOOL/trellis-plus.mjs" doctor "$RCL"
 fi
 
 if want S; then
@@ -2672,7 +2745,7 @@ printf 'package com.acme;\nimport org.junit.jupiter.api.Test;\nclass PayServiceT
 run $G bug-verify "$TV"; exit_is "scope: a changed test file that is not listed is free" 0; hasnt "...no scope finding" "FAIL +scope:"
 reverse "test files are free in the scope check" 1 'const outside = changed.filter((f) => !isTestPath(f) && !listed(f))' 'const outside = changed.filter((f) => !listed(f))' chk 0 - bash -c "! node '$W/.trellis/plus/gate.mjs' bug-verify '$TV' 2>&1 | grep -qE 'FAIL +scope:'"
 reverse "listed files are in scope" 1 'const listed = (f) => al.some((a) => a.cands.includes(f) || f === a.written || f.endsWith("/" + a.written))' 'const listed = () => false' chk 0 - bash -c "! node '$W/.trellis/plus/gate.mjs' bug-verify '$TV' 2>&1 | grep -qE 'FAIL +scope:'"
-reverse "task files (.trellis / .opencode) are not part of the scope" 1 '!/^\.(trellis|opencode)\//.test(f) && ' '' chk 0 - bash -c "! node '$W/.trellis/plus/gate.mjs' bug-verify '$TV' 2>&1 | grep -qE 'FAIL +scope:'"
+reverse "task files (.trellis / platform dirs) are not part of the scope" 1 '!/^\.(trellis|opencode|codex|omp|pi|agents)\//.test(f) && ' '' chk 0 - bash -c "! node '$W/.trellis/plus/gate.mjs' bug-verify '$TV' 2>&1 | grep -qE 'FAIL +scope:'"
 
 # one fix stays small (or escalates with confirmed 7 高风险处置)
 sreset; sfix_order

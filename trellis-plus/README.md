@@ -2,7 +2,7 @@
 
 > 版本号以本目录 `package.json` 的 `version` 为准；`apply` 把它写入项目 `.trellis/plus/plus.config.json` 的 `version`。
 
-给已经 `trellis init` 的项目（OpenCode 平台，Trellis 0.6.17）加一层**确定性门禁 + 分级流程**的 Node 脚本。零依赖，Node >= 18，Java 8 + Maven 多模块 + JUnit5 + Mockito 项目为目标环境。
+给已经 `trellis init` 的项目（Trellis 0.6.17，一等支持 **OpenCode / Codex CLI / OMP / Pi** 单平台与多平台并存）加一层**确定性门禁 + 分级流程**的 Node 脚本。零依赖，Node >= 18，Java 8 + Maven 多模块 + JUnit5 + Mockito 项目为目标环境。
 
 v2 相对 v1.1 做减法：删掉 alignment 门禁、三个 reviewer、REQ/DES/IMP/TEST 的 ID 链和 hash 绑定；保留 hook、agent 补丁、单测门禁、OCR 分诊；新增 **S/M/L 分级**（AI 建议 + 用户选择）、**与用户的澄清记录**、**单个独立设计评审员**、**多模块单测门禁**。
 
@@ -20,7 +20,7 @@ node trellis-plus.mjs doctor <project> [--fix]    # 每次 `trellis update` 之�
 node trellis-plus.mjs revert <project> [--purge]
 ```
 
-`<project>` 是含 `.trellis/` 的目录（有 `.opencode/` 时同步处理 OpenCode 专属文件与补丁，无 `.opencode/` 时自动跳过它们，其余门禁、补丁与检查正常生效），工具本身放哪都行。`apply` 幂等；升级自 v1.1 时会清理 v1.1 装过而当前版本不再提供的文件（本地改过的保留并告警）。`/grill-me` 是**可选**的澄清助手（你自己装；没装就跳过，安装时不再检查）。`apply` 会把 `package.json` 中的版本号写入 `plus.config.json` 的 `version`（只改这一个键），`doctor` 会核对。
+`<project>` 是含 `.trellis/` 的目录（自动探测并适配 OpenCode `.opencode/`、Codex CLI `.codex/`+`.agents/`、OMP `.omp/`、Pi `.pi/`+`.agents/`，支持单平台与多平台并存；其他平台跳过平台侧文件与补丁，其余门禁、补丁与检查正常生效），工具本身放哪都行。`apply` 幂等；升级自 v1.1 时会清理 v1.1 装过而当前版本不再提供的文件（本地改过的保留并告警）。`/grill-me` 是**可选**的澄清助手（你自己装；没装就跳过，安装时不再检查）。`apply` 会把 `package.json` 中的版本号写入 `plus.config.json` 的 `version`（只改这一个键），`doctor` 会核对。
 
 ## 新流程
 

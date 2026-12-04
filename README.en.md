@@ -2,17 +2,17 @@
 
 [中文](./README.md) | **English**
 
-**Deterministic gates for Trellis + OpenCode projects: scripts decide whether the work may move on, not the model's own judgement.**
+**Deterministic gates for Trellis multi-platform projects (OpenCode / Codex CLI / OMP / Pi): scripts decide whether the work may move on, not the model's own judgement.**
 
 [![npm](https://img.shields.io/npm/v/@luke8050/trellis-plus?color=blue)](https://www.npmjs.com/package/@luke8050/trellis-plus)
 [![node](https://img.shields.io/badge/node-%3E%3D18-brightgreen)](https://nodejs.org)
 [![license](https://img.shields.io/badge/license-MIT-blue)](#license)
-[![tests](https://img.shields.io/badge/regression-1067%20assertions-success)](./trellis-plus/test-harness)
+[![tests](https://img.shields.io/badge/regression-1132%20assertions-success)](./trellis-plus/test-harness)
 
-**Trellis** (`trellis init`, OpenCode platform) owns the task → plan → implement → check → commit skeleton. trellis-plus adds four things on top of it, at almost no token cost — every check is a Node script running locally, no model call involved.
+**Trellis** (`trellis init`, with first-class support for **OpenCode / Codex CLI / OMP / Pi**, single or combined) owns the task → plan → implement → check → commit skeleton. trellis-plus adds four things on top of it, at almost no token cost — every check is a Node script running locally, no model call involved.
 
 ```bash
-# one command: Trellis 0.6.17 (OpenCode) + trellis-plus
+# one command: Trellis 0.6.17 + trellis-plus (defaults to --opencode; also supports --codex / --omp / --pi)
 npx @luke8050/trellis-plus install <project> -u <your-name>
 ```
 
@@ -58,24 +58,24 @@ Target environment: **Java 8 + Maven multi-module + JUnit5 + Mockito**. Zero run
 
 ### Prerequisites
 
-- A git repository (for a new project `install --git-init` initializes it; for step-by-step `apply`, the project must already have run `trellis init` with `.trellis/`; `.opencode/` assets and patches are applied when `.opencode/` exists and skipped on other platforms)
+- A git repository (for a new project `install --git-init` initializes it; for step-by-step `apply`, the project must already have run `trellis init` with `.trellis/`; first-class support for `.opencode/`, `.codex/`, `.omp/`, and `.pi/` individually or combined, while other Trellis platforms skip platform-specific assets and patches)
 - Node ≥ 18, python3 ≥ 3.9, git
 - Optional: `ocr` (open-code-review), Maven, the `/grill-me` clarification skill (skipped when absent — the installer does not check for it)
 
 ### Install
 
-**One command (v3+, recommended).** `install` runs: (1) preflight (Node ≥ 18, python3 ≥ 3.9, git) → (2) `trellis init` with Trellis **pinned to 0.6.17** (defaults to `--opencode`; accepts other agent flags such as `--codex`, `--claude`, or `--agent <name>[,<name>...]`, multi-select supported; skipped when `.trellis/` already exists) → (3) `apply --all` → (4) `doctor`. Idempotent: safe to re-run.
+**One command (v3+, recommended).** `install` runs: (1) preflight (Node ≥ 18, python3 ≥ 3.9, git) → (2) `trellis init` with Trellis **pinned to 0.6.17** (defaults to `--opencode`; supports `--codex`, `--omp`, `--pi`, `--claude`, or `--agent <name>[,<name>...]`, multi-select supported; skipped when `.trellis/` already exists) → (3) `apply --all` → (4) `doctor`. Idempotent: safe to re-run.
 
 ```bash
 npx @luke8050/trellis-plus install <project> -u <your-name>
-npx @luke8050/trellis-plus install <project> --codex -u <your-name>   # target another agent (multi-select or --agent codex)
-npx @luke8050/trellis-plus install <project> --dry-run                # print the plan only
+npx @luke8050/trellis-plus install <project> --codex -u <your-name>       # Codex CLI (also --omp / --pi or multi-select --codex --pi)
+npx @luke8050/trellis-plus install <project> --dry-run                    # print the plan only
 ```
 
 | Option | Effect |
 |---|---|
 | `-u, --user <name>` | developer name for `trellis init`; defaults to `$TRELLIS_DEVELOPER`, then `git config user.name` |
-| `--<agent>` / `--agent <name[,name...]>` | agent platform flag(s) passed to `trellis init` (e.g. `--codex`, `--claude`, or `--agent codex,claude`); defaults to `--opencode`. When `.opencode/` is absent, `.opencode/`-specific files and patches are skipped while `.trellis/plus`, hard gate, `AGENTS.md`, and git hook still install and verify normally |
+| `--<agent>` / `--agent <name[,name...]>` | agent platform flag(s) passed to `trellis init` (e.g. `--opencode`, `--codex`, `--omp`, `--pi`, or `--agent codex,pi`); defaults to `--opencode`. The four first-class platforms receive native-format agents, skills, commands/prompts and patches; other platforms skip platform-specific assets while `.trellis/plus`, hard gate, `AGENTS.md`, and git hook still install and verify normally |
 | `--allow-version` | an existing project whose Trellis is not 0.6.17 is **refused** by default (patch anchors depend on upstream text); this forces an attempt |
 | `--trellis-pkg <spec>` | intranet / offline: use a local tgz or private-registry package instead of `@mindfoldhq/trellis@0.6.17` (e.g. `./mindfoldhq-trellis-0.6.17.tgz`, made with `npm pack` on a connected machine; relative paths resolve against caller cwd) |
 | `--git-init` | `git init` first if the directory is not a repo (otherwise the pre-commit hook is skipped, with a notice) |
@@ -103,7 +103,7 @@ npx @luke8050/trellis-plus@latest update <project> --dry-run   # the plan plus t
 
 A project whose Trellis is newer than 0.6.17 is refused (`--allow-downgrade` moves it back). When Trellis itself changes version (upgrade, or downgrade with `--allow-downgrade`), its new `config.yaml` is saved as `.trellis/config.yaml.trellis-new` for you to merge. Options as for `install`: `--dry-run`, `--allow-version`, `--trellis-pkg <spec>`.
 
-**Step by step** (project already initialised with `trellis init --opencode`):
+**Step by step** (project already initialised with `trellis init`):
 
 ```bash
 # 1. straight from npm, no global install
@@ -118,19 +118,24 @@ git clone https://github.com/luke8050/trellis-plus.git
 node trellis-plus/trellis-plus/trellis-plus.mjs apply <project> --all
 ```
 
-`<project>` is the directory containing `.trellis/` (`.opencode/` assets and patches are handled when `.opencode/` exists and skipped otherwise); the tool itself can live anywhere. See what would change first:
+`<project>` is the directory containing `.trellis/` (auto-detects Trellis-initialized `.opencode/`, `.codex/`, `.omp/`, and `.pi/` platforms and renders native formats); the tool itself can live anywhere. See what would change first:
 
 ```bash
 npx @luke8050/trellis-plus apply <project> --dry-run
 ```
 
-**Restart the OpenCode session** afterwards so it re-reads workflow / agents / skills.
+**Restart your agent session** afterwards so it re-reads workflow / agents / skills.
 
 ### What gets installed
 
-- New files: `.trellis/plus/{gate.mjs,plus.config.json,templates/}`, `.trellis/spec/guides/`, `.opencode/agents/plus-design-reviewer.md`, `.opencode/skills/plus-{draft,test-gate,ocr-review,bugfix}/`, `.opencode/commands/plus-grill-design.md`
-- Patched: `workflow.md` (block-level insertion), `task.py` (gate before `start`), `trellis-context.js`, `trellis-implement.md` (guides reading root `AGENTS.md` coding rules) / `trellis-check.md`, `AGENTS.md` (coding rules block), `.git/hooks/pre-commit`
-- Commit the new files under `.trellis/plus/` and `.opencode/` — teammates do not need the tool, they just run `node .trellis/plus/gate.mjs …`
+- Shared new files: `.trellis/plus/{gate.mjs,plus.config.json,templates/}`, `.trellis/spec/guides/`
+- Platform new files (rendered per detected platform; shared `.agents/skills/` is deduplicated when `--codex` and `--pi` coexist):
+  - **OpenCode**: `.opencode/agents/plus-design-reviewer.md`, `.opencode/skills/plus-{draft,test-gate,ocr-review,bugfix}/`, `.opencode/commands/plus-grill-design.md`
+  - **Codex CLI**: `.codex/agents/plus-design-reviewer.toml`, `.agents/skills/plus-{draft,test-gate,ocr-review,bugfix,grill-design}/SKILL.md`
+  - **OMP**: `.omp/agents/plus-design-reviewer.md`, `.omp/skills/plus-{draft,test-gate,ocr-review,bugfix}/`, `.omp/commands/plus-grill-design.md`
+  - **Pi**: `.pi/agents/plus-design-reviewer.md`, `.agents/skills/plus-{draft,test-gate,ocr-review,bugfix}/`, `.pi/prompts/plus-grill-design.md`
+- Patched: `workflow.md` (block-level insertion + `planning`/`in_progress` and Codex `*-inline` breadcrumbs), `task.py` (gate before `start`), platform `trellis-{implement,check}.{md,toml}`, OpenCode `trellis-context.js` / OMP `extensions/trellis/index.ts` / Pi `extensions/trellis/index.ts`, `AGENTS.md` (coding rules block), `.git/hooks/pre-commit`
+- Commit the new files under `.trellis/plus/` and your platform directory — teammates do not need the tool, they just run `node .trellis/plus/gate.mjs …`
 
 ## Commands
 

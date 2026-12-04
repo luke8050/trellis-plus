@@ -5,7 +5,7 @@ description: "Use in Trellis Phase 2 (step 2.5) after tests pass and before comm
 
 # Plus OCR Review (step 2.5)
 
-OCR uses its own model: it does not count against the opencode token budget. The gate first runs `ocr llm test`; if the LLM is configured and reachable it uses ocr, otherwise it switches to **delegation mode** (you review the code yourself, see below). No version or git checks, nothing to install.
+OCR uses its own model: it does not count against the main agent token budget. The gate first runs `ocr llm test`; if the LLM is configured and reachable it uses ocr, otherwise it switches to **delegation mode** (you review the code yourself, see below). No version or git checks, nothing to install.
 
 ## Run
 

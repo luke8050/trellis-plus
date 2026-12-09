@@ -59,12 +59,12 @@ trellis-plus 因此只做两件事：
 ### 前置条件
 
 - git 仓库（新项目可用 `install --git-init` 一步初始化；若分步执行 `apply`，项目需已执行 `trellis init`，含 `.trellis/`；一等支持 `.opencode/`、`.codex/`、`.omp/`、`.pi/` 单平台与多平台并存，其余平台仅跳过平台专属文件与补丁）
-- Node ≥ 18、python3 ≥ 3.9、git
+- Node ≥ 18、Python ≥ 3.9（自动探测 `python3` / `python`，Windows 亦支持 `py -3`，或通过 `TRELLIS_PYTHON` 指定）、git
 - 可选：`ocr`（open-code-review）、Maven、`/grill-me` 澄清技能（没装就跳过，安装时不检查）
 
 ### 安装
 
-**一条命令（v3 起，推荐）**：`install` 依次做 ① 预检（Node ≥ 18、python3 ≥ 3.9、git）→ ② 用**固定版本 0.6.17** 的 `trellis init` 初始化（默认 `--opencode`，可通过 `--codex` / `--omp` / `--pi` / `--claude` 等平台标志或 `--agent <名称>` 指定平台，支持多选；项目已有 `.trellis/` 时跳过）→ ③ `apply --all` → ④ `doctor`。幂等，可重复执行。
+**一条命令（v3 起，推荐）**：`install` 依次做 ① 预检（Node ≥ 18、Python ≥ 3.9、git）→ ② 用**固定版本 0.6.17** 的 `trellis init` 初始化（默认 `--opencode`，可通过 `--codex` / `--omp` / `--pi` / `--claude` 等平台标志或 `--agent <名称>` 指定平台，支持多选；项目已有 `.trellis/` 时跳过）→ ③ `apply --all` → ④ `doctor`。幂等，可重复执行。
 
 ```bash
 npx @luke8050/trellis-plus install <project> -u <你的名字>

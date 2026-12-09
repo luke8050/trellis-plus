@@ -2937,6 +2937,74 @@ chk 0 - bc_has_bugfix "$TOOL" && ok "the planning breadcrumb names the bugfix en
 reverse_file "breadcrumb bugfix hint" trellis-plus.mjs 1 'gate.mjs flow <TASK_DIR> bugfix --from <src>' 'gate.mjs x <TASK_DIR> y --from <src>' bc_has_bugfix
 fi
 
+if want W; then
+echo "== W. cross-platform Python fallback (python3 / python / TRELLIS_PYTHON)"
+REAL_PY="$(command -v python3)"
+REAL_GIT="$(command -v git)"
+REAL_NODE="$(command -v node)"
+REAL_SH="$(command -v sh)"
+REAL_BASH="$(command -v bash)"
+REAL_CP="$(command -v cp)"
+REAL_RM="$(command -v rm)"
+REAL_MKDIR="$(command -v mkdir)"
+REAL_ENV="$(command -v env)"
+REAL_CAT="$(command -v cat)"
+
+mk_py_bin() {
+  local d="$1"; rm -rf "$d"; mkdir -p "$d"
+  for b in "$REAL_GIT" "$REAL_NODE" "$REAL_SH" "$REAL_BASH" "$REAL_CP" "$REAL_RM" "$REAL_MKDIR" "$REAL_ENV" "$REAL_CAT"; do
+    [ -n "$b" ] && [ -x "$b" ] && ln -sf "$b" "$d/$(basename "$b")"
+  done
+}
+
+# 1) Windows-like PATH: only `python` (>=3.9), NO `python3`
+W_BIN_ONLY="$WORK/w-py-only"; mk_py_bin "$W_BIN_ONLY"
+ln -sf "$REAL_PY" "$W_BIN_ONLY/python"
+W_PROJ1="$WORK/w-proj1"; mkdir -p "$W_PROJ1"
+W_LOG="$WORK/w.log"; : > "$W_LOG"
+check "install succeeds when only 'python' (no python3) is on PATH" 0 "Installed: Trellis 0.6.17" \
+  env -u TRELLIS_PYTHON PATH="$HERE/fake-trellis:$W_BIN_ONLY" FAKE_TRELLIS_BASE="$BASE" FAKE_TRELLIS_LOG="$W_LOG" \
+  "$REAL_NODE" "$TOOL/trellis-plus.mjs" install "$W_PROJ1" -u luke --git-init
+check "doctor passes when only 'python' is on PATH" 0 "everything in place" \
+  env -u TRELLIS_PYTHON PATH="$W_BIN_ONLY" "$REAL_NODE" "$TOOL/trellis-plus.mjs" doctor "$W_PROJ1"
+
+# create a planning task and set it as current to test status & gate.mjs taskFromOpts
+( cd "$W_PROJ1" && "$REAL_GIT" -c user.email=a@b -c user.name=t commit --allow-empty -qm init )
+W_TASK_NAME="$( ( cd "$W_PROJ1" && "$REAL_PY" .trellis/scripts/task.py create "winpy" --slug "winpy" --description "w" >/dev/null 2>&1 ) && basename "$(ls -d "$W_PROJ1"/.trellis/tasks/*-winpy | head -1)" )"
+printf '.trellis/tasks/%s\n' "$W_TASK_NAME" > "$W_PROJ1/.trellis/.current-task"
+check "trellis-plus status resolves current task with only 'python' on PATH" 0 "\* $W_TASK_NAME" \
+  env -u TRELLIS_PYTHON PATH="$W_BIN_ONLY" "$REAL_NODE" "$TOOL/trellis-plus.mjs" status "$W_PROJ1"
+check "gate.mjs test resolves current task via 'python' when only 'python' is on PATH" 0 "✓ PASS" \
+  env -u TRELLIS_PYTHON PATH="$W_BIN_ONLY" "$REAL_NODE" "$W_PROJ1/.trellis/plus/gate.mjs" test
+
+# 2) Windows Store stub: `python3` exits 9009, real `python` is present
+W_BIN_STUB="$WORK/w-py-stub"; mk_py_bin "$W_BIN_STUB"
+ln -sf "$REAL_PY" "$W_BIN_STUB/python"
+printf '#!/bin/sh\nexit 9009\n' > "$W_BIN_STUB/python3"; chmod +x "$W_BIN_STUB/python3"
+W_PROJ2="$WORK/w-proj2"; mkdir -p "$W_PROJ2"
+check "install skips Windows Store python3 stub (exit 9009) and falls back to 'python'" 0 "Installed: Trellis 0.6.17" \
+  env -u TRELLIS_PYTHON PATH="$HERE/fake-trellis:$W_BIN_STUB" FAKE_TRELLIS_BASE="$BASE" FAKE_TRELLIS_LOG="$W_LOG" \
+  "$REAL_NODE" "$TOOL/trellis-plus.mjs" install "$W_PROJ2" -u luke
+check "gate.mjs test skips python3 stub (exit 9009) and uses 'python'" 0 "✓ PASS" \
+  env -u TRELLIS_PYTHON PATH="$W_BIN_STUB" "$REAL_NODE" "$W_PROJ1/.trellis/plus/gate.mjs" test
+
+# 3) Old Python (< 3.9) rejected; TRELLIS_PYTHON override accepted
+W_BIN_OLD="$WORK/w-py-old"; mk_py_bin "$W_BIN_OLD"
+printf '#!/bin/sh\necho 308\n' > "$W_BIN_OLD/python3"; chmod +x "$W_BIN_OLD/python3"
+printf '#!/bin/sh\necho 308\n' > "$W_BIN_OLD/python"; chmod +x "$W_BIN_OLD/python"
+W_PROJ3="$WORK/w-proj3"; mkdir -p "$W_PROJ3"
+check "install rejects Python 3.8 with actionable hint" 2 "Python >= 3\.9 is required.*TRELLIS_PYTHON" \
+  env -u TRELLIS_PYTHON PATH="$HERE/fake-trellis:$W_BIN_OLD" FAKE_TRELLIS_BASE="$BASE" FAKE_TRELLIS_LOG="$W_LOG" \
+  "$REAL_NODE" "$TOOL/trellis-plus.mjs" install "$W_PROJ3" -u luke
+check "TRELLIS_PYTHON overrides old python3/python on PATH" 0 "Installed: Trellis 0.6.17" \
+  env TRELLIS_PYTHON="$REAL_PY" PATH="$HERE/fake-trellis:$W_BIN_OLD" FAKE_TRELLIS_BASE="$BASE" FAKE_TRELLIS_LOG="$W_LOG" \
+  "$REAL_NODE" "$TOOL/trellis-plus.mjs" install "$W_PROJ3" -u luke
+
+# 4) Agent & command templates note Windows `python` fallback (Option A)
+grep -q 'or `python` on Windows' "$TOOL/assets/agents/plus-design-reviewer.md" && ok "plus-design-reviewer.md notes Windows python fallback" || bad "plus-design-reviewer.md missing Windows python note"
+grep -q 'or `python` on Windows' "$TOOL/assets/commands/plus-grill-design.md" && ok "plus-grill-design.md notes Windows python fallback" || bad "plus-grill-design.md missing Windows python note"
+fi
+
 echo
 echo "================ passed: $PASS   failed: $FAIL   skipped: $SKIP   (workdir: $WORK)"
 exit $FAIL

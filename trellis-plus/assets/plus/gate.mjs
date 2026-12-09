@@ -38,6 +38,28 @@ import { fileURLToPath } from "node:url"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, "..", "..")
 const PLUS_DIR = HERE
+const IS_WIN = process.platform === "win32"
+
+let _pyCache = undefined
+/** Resolve a Python >= 3.9 executable across POSIX and Windows (skips Windows Store python3.exe stub). */
+function resolvePython() {
+  if (_pyCache !== undefined) return _pyCache
+  const candidates = []
+  if (process.env.TRELLIS_PYTHON?.trim()) candidates.push([process.env.TRELLIS_PYTHON.trim()])
+  candidates.push(["python3"], ["python"])
+  if (IS_WIN) candidates.push(["py", "-3"])
+  for (const [cmd, ...pre] of candidates) {
+    const r = spawnSync(cmd, [...pre, "-c", "import sys; print(sys.version_info[0]*100+sys.version_info[1])"], { encoding: "utf8", windowsHide: true })
+    const ver = r.status === 0 ? Number((r.stdout || "").trim()) : NaN
+    if (!r.error && Number.isFinite(ver) && ver >= 309) return (_pyCache = { cmd, pre, version: ver })
+  }
+  return (_pyCache = null)
+}
+function runPython(args, opts = {}) {
+  const py = resolvePython()
+  if (!py) return { error: new Error("Python >= 3.9 not found"), status: null, stdout: "", stderr: "" }
+  return spawnSync(py.cmd, [...py.pre, ...args], { encoding: "utf8", windowsHide: true, ...opts })
+}
 
 // ───────────────────────── config ─────────────────────────
 
@@ -266,7 +288,7 @@ function taskFromOpts(opts) {
   if (opts.task && opts.task !== true) return resolveTask(opts.task)
   const env = process.env.TRELLIS_PLUS_TASK
   if (env && env.trim()) return resolveTask(env.trim())
-  const r = spawnSync("python3", [join(ROOT, ".trellis", "scripts", "task.py"), "current", "--json"], { cwd: ROOT, encoding: "utf8" })
+  const r = runPython([join(ROOT, ".trellis", "scripts", "task.py"), "current", "--json"], { cwd: ROOT })
   if (r.status === 0 && r.stdout) {
     try {
       const j = JSON.parse(r.stdout)

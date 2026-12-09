@@ -901,8 +901,9 @@ function cmdDoctor() {
     if (old.length) log.warn(`plus.config.json still has v1.x key(s) that v2 ignores: ${old.join(", ")} (see the shipped plus.config.json for the v2 keys)`)
   } catch { log.warn("plus.config.json is not valid JSON") }
   // parser sanity: the python step extractor must still find the new steps
-  const py = spawnSync("python3", ["-c", "import sys; sys.path.insert(0, '.trellis/scripts'); from common.workflow_phase import get_step; print(all(get_step(s) for s in ('1.6','1.7','2.4','2.5')))"], { cwd: ROOT, encoding: "utf8" })
-  if (py.status === 0 && py.stdout.trim() !== "True") problems.push("get_context --mode phase --step 1.6/1.7/2.4/2.5 cannot find the new steps")
+  const py = runPython(["-c", "import sys; sys.path.insert(0, '.trellis/scripts'); from common.workflow_phase import get_step; print(all(get_step(s) for s in ('1.6','1.7','2.4','2.5')))"], { cwd: ROOT })
+  if (py.error) log.warn(`Python >= 3.9 not found — skipped workflow_phase step parser check (tried: python3, python${IS_WIN ? ", py -3" : ""}; or set TRELLIS_PYTHON)`)
+  else if (py.status === 0 && py.stdout.trim() !== "True") problems.push("get_context --mode phase --step 1.6/1.7/2.4/2.5 cannot find the new steps")
   if (exists(".trellis/plus/gate.mjs")) {
     const g = spawnSync(process.execPath, [abs(".trellis/plus/gate.mjs"), "gates"], { encoding: "utf8" })
     if (g.status === 2) log.warn(`plus.config.json: ${((g.stderr || "").trim().split("\n")[0] || "invalid profile / gates").replace(/^trellis-plus gate: /, "")} — every gate command exits 2 until this is fixed`)
@@ -935,16 +936,35 @@ function developerName() {
   return raw.trim().replace(/\s+/g, "-")
 }
 
+let _pyCache = undefined
+/** Resolve a Python >= 3.9 executable across POSIX and Windows (skips Windows Store python3.exe stub). */
+function resolvePython() {
+  if (_pyCache !== undefined) return _pyCache
+  const candidates = []
+  if (process.env.TRELLIS_PYTHON?.trim()) candidates.push([process.env.TRELLIS_PYTHON.trim()])
+  candidates.push(["python3"], ["python"])
+  if (IS_WIN) candidates.push(["py", "-3"])
+  for (const [cmd, ...pre] of candidates) {
+    const r = spawnSync(cmd, [...pre, "-c", "import sys; print(sys.version_info[0]*100+sys.version_info[1])"], { encoding: "utf8", windowsHide: true })
+    const ver = r.status === 0 ? Number((r.stdout || "").trim()) : NaN
+    if (!r.error && Number.isFinite(ver) && ver >= 309) return (_pyCache = { cmd, pre, version: ver })
+  }
+  return (_pyCache = null)
+}
+function runPython(args, o = {}) {
+  const py = resolvePython()
+  if (!py) return { error: new Error("Python >= 3.9 not found"), status: null, stdout: "", stderr: "" }
+  return spawnSync(py.cmd, [...py.pre, ...args], { encoding: "utf8", windowsHide: true, ...o })
+}
 function pythonOk() {
-  const r = run("python3", ["-c", "import sys; print(sys.version_info[0]*100+sys.version_info[1])"])
-  return r.status === 0 && Number(r.stdout.trim()) >= 309
+  return Boolean(resolvePython())
 }
 
-/** Node / python3 / git (and npx only when the pinned Trellis actually has to be fetched). Logs every problem, returns false if any. */
+/** Node / Python >= 3.9 / git (and npx only when the pinned Trellis actually has to be fetched). Logs every problem, returns false if any. */
 function toolchainOk(needNpx) {
   let ok = true
   if (Number(process.versions.node.split(".")[0]) < 18) { log.err(`Node ${process.versions.node} < 18`); ok = false }
-  if (!pythonOk()) { log.err("python3 >= 3.9 is required (Trellis hooks and task.py)"); ok = false }
+  if (!pythonOk()) { log.err(`Python >= 3.9 is required (tried: python3, python${IS_WIN ? ", py -3" : ""}; or set TRELLIS_PYTHON)`); ok = false }
   const git = run("git", ["--version"])
   if (git.error || git.status !== 0) { log.err("git not found"); ok = false }
   if (needNpx) {
@@ -1223,7 +1243,7 @@ function cmdRevert() {
 // ───────────── status: workflow progress of the active tasks (reads task.json meta.plus_progress / legacy meta.plus_flow object) ─────────────
 
 function currentTaskName() {
-  const r = spawnSync("python3", [abs(".trellis/scripts/task.py"), "current", "--json"], { cwd: ROOT, encoding: "utf8" })
+  const r = runPython([abs(".trellis/scripts/task.py"), "current", "--json"], { cwd: ROOT })
   if (r.status !== 0 || !r.stdout) return null
   try { const j = JSON.parse(r.stdout); const ct = j.current_task; const p = (ct && typeof ct === "object" ? ct.dir : ct) || j.task_path || j.path || j.task; return typeof p === "string" && p ? p.replace(/\/+$/, "").split("/").pop() : null } catch { return null }
 }

@@ -59,12 +59,12 @@ Target environment: **Java 8 + Maven multi-module + JUnit5 + Mockito**. Zero run
 ### Prerequisites
 
 - A git repository (for a new project `install --git-init` initializes it; for step-by-step `apply`, the project must already have run `trellis init` with `.trellis/`; first-class support for `.opencode/`, `.codex/`, `.omp/`, and `.pi/` individually or combined, while other Trellis platforms skip platform-specific assets and patches)
-- Node ≥ 18, python3 ≥ 3.9, git
+- Node ≥ 18, Python ≥ 3.9 (auto-detects `python3` / `python`, plus `py -3` on Windows, or override with `TRELLIS_PYTHON`), git
 - Optional: `ocr` (open-code-review), Maven, the `/grill-me` clarification skill (skipped when absent — the installer does not check for it)
 
 ### Install
 
-**One command (v3+, recommended).** `install` runs: (1) preflight (Node ≥ 18, python3 ≥ 3.9, git) → (2) `trellis init` with Trellis **pinned to 0.6.17** (defaults to `--opencode`; supports `--codex`, `--omp`, `--pi`, `--claude`, or `--agent <name>[,<name>...]`, multi-select supported; skipped when `.trellis/` already exists) → (3) `apply --all` → (4) `doctor`. Idempotent: safe to re-run.
+**One command (v3+, recommended).** `install` runs: (1) preflight (Node ≥ 18, Python ≥ 3.9, git) → (2) `trellis init` with Trellis **pinned to 0.6.17** (defaults to `--opencode`; supports `--codex`, `--omp`, `--pi`, `--claude`, or `--agent <name>[,<name>...]`, multi-select supported; skipped when `.trellis/` already exists) → (3) `apply --all` → (4) `doctor`. Idempotent: safe to re-run.
 
 ```bash
 npx @luke8050/trellis-plus install <project> -u <your-name>

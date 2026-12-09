@@ -28,6 +28,7 @@ BASE=/path/to/a/trellis-initialized/project  bash test-harness/run-regression.sh
 | T | AGENTS.md 编码规范（`apply --all` / `--coding-rules` / `--no-coding-rules`、新建再应用幂等、CRLF 兼容、`trellis-implement` 引导引用 `AGENTS.md`、revert、doctor、update 补默认） |
 | U | `trellis-plus status`（默认/`--all`/`--json`、进度条、bugfix 流程、子任务继承父 tier、兼容旧 `meta.plus_flow` 对象、建议级别、完成态、坏 JSON） |
 | V | bugfix 流程：`flow` 命令（清理旧 tier/suggested/override、`tier` 拒绝 bugfix、`flow feature` 保留 feature 进度）、`seed`（注入 `bugfix.md` 与原任务 prd/design、自动填关联任务、替换 TBD `prd.md`）、`anchors`、`bug-plan`（含 `待先红验证` 与规模/高风险前置检查）、`bug-verify`（范围锁 `confirm` 阻断至第 8 节确认 / `error` 仅认第 4 节 / `off`、回归测试与修复前实测证据、跨模块/超限与第 7 节升级确认、`--staged`）、并入 `test --run`（含失败阻断 mvn、`gates.test=off` 解耦并记 2.4、忽略旧 tier S）与 hook、父子任务不串写 `meta.plus_flow`、OCR 背景与委托模式、agent 补丁/workflow/面包屑文案；每条规则均有反向对照（可单独 `ONLY=V`） |
+| W | 跨平台 Python 探测（仅 `python` 无 `python3`、模拟 Windows Store 退出码 `9009` 占位符、`Python 3.8` 拒绝与 `TRELLIS_PYTHON` 覆写）及模板 Windows `python` 兼容提示 |
 
 ## 约定
 

@@ -1,6 +1,6 @@
 {
   "name": "@luke8050/trellis-plus",
-  "version": "3.3.1",
+  "version": "3.3.2",
   "description": "为 trellis init 过的多平台项目（OpenCode / Codex CLI / OMP / Pi）加一层确定性门禁与 S/M/L 分级流程",
   "type": "module",
   "bin": {

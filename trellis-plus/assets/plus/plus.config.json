@@ -28,7 +28,7 @@
     "warnFiles": 5,
     "warnLines": 200
   },
-  "gates": {},
+  "gates": {"hook": "warn"},
   "testGate": {
     "include": [
       "**/src/main/java/**/*Controller.java",

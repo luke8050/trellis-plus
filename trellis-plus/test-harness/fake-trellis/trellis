@@ -149,7 +149,10 @@ case "$1" in
     [ -f "$PWD/.omp/agents/trellis-implement.md" ] && write_omp_files
     [ -f "$PWD/.pi/agents/trellis-implement.md" ] && write_pi_files
     echo "${FAKE_TRELLIS_TO:-0.6.17}" > .trellis/.version
-    [ -n "$FAKE_TRELLIS_TOUCH" ] && echo "corrupted by fake update" > "$PWD/$FAKE_TRELLIS_TOUCH"
+    [ "$FAKE_TRELLIS_MKBACKUP" = 1 ] && mkdir -p "$PWD/.trellis/.backup-2099-01-01T00-00-00-000Z"
+    [ -n "$FAKE_TRELLIS_OVERWRITE_GITIGNORE" ] && printf "%s\n" "$FAKE_TRELLIS_OVERWRITE_GITIGNORE" > "$PWD/.trellis/.gitignore"
+    [ -n "$FAKE_TRELLIS_OVERWRITE_AGENTS" ] && printf "%s\n" "$FAKE_TRELLIS_OVERWRITE_AGENTS" > "$PWD/AGENTS.md"
+    [ -n "$FAKE_TRELLIS_TOUCH" ] && { mkdir -p "$(dirname "$PWD/$FAKE_TRELLIS_TOUCH")"; echo "corrupted by fake update" > "$PWD/$FAKE_TRELLIS_TOUCH"; }
     [ -n "$FAKE_TRELLIS_DELETE" ] && rm -f "$PWD/$FAKE_TRELLIS_DELETE"
     echo "fake trellis: updated"; exit 0 ;;
 esac

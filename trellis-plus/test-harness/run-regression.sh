@@ -3152,6 +3152,115 @@ exit_is "X: apply --tune-context succeeds" 0
 has "X: warns when --tune-context used without --patch-plugin" "without --patch-plugin this accumulates in parent session history"
 fi
 
+############################################################################################################
+if want Y; then
+echo "== Y. update safety hardening: protected files, pre-update snapshot, manifest fail-fast, orig/ guard, prune guard, doctor"
+YPATH="$HERE/fake-trellis:$PATH"; YLOG="$WORK/y.log"; export FAKE_TRELLIS_BASE="$BASE"
+yi() { env PATH="$YPATH" FAKE_TRELLIS_LOG="$YLOG" "$@"; }
+YUPD="node $TOOL/trellis-plus.mjs update"
+YAPP="node $TOOL/trellis-plus.mjs apply"
+YDOC="node $TOOL/trellis-plus.mjs doctor"
+YREV="node $TOOL/trellis-plus.mjs revert"
+
+# 1) .trellis/.gitignore, big-question/, .runtime/ protection + delete detection for RESTORE_QUIETLY
+WY1="$WORK/y1"; mkproj "$WY1"
+printf "# MY GITIGNORE RULE\n" >> "$WY1/.trellis/.gitignore"
+mkdir -p "$WY1/.trellis/big-question" "$WY1/.trellis/.runtime/sessions"
+echo "known issue" > "$WY1/.trellis/big-question/known.md"
+echo '{"current_task":"demo"}' > "$WY1/.trellis/.runtime/sessions/s1.json"
+check "Y: update restores rewritten .trellis/.gitignore and saves .trellis-new" 0 "saved as \.trellis/\.gitignore\.trellis-new" yi env FAKE_TRELLIS_OVERWRITE_GITIGNORE="# upstream gitignore" $YUPD "$WY1"
+grep -q "MY GITIGNORE RULE" "$WY1/.trellis/.gitignore" && ok "Y: user .trellis/.gitignore line kept" || bad "Y: user .trellis/.gitignore line kept"
+grep -q "upstream gitignore" "$WY1/.trellis/.gitignore.trellis-new" && ok "Y: .trellis/.gitignore.trellis-new contains upstream content" || bad "Y: .trellis/.gitignore.trellis-new contains upstream content"
+check "Y: deleting .trellis/.gitignore is a violation" 1 "protected: \.trellis/\.gitignore was deleted" yi env FAKE_TRELLIS_DELETE=.trellis/.gitignore $YUPD "$WY1"
+grep -q "MY GITIGNORE RULE" "$WY1/.trellis/.gitignore" && ok "Y: deleted .trellis/.gitignore restored" || bad "Y: deleted .trellis/.gitignore restored"
+check "Y: deleting .trellis/config.yaml is a violation (not silent)" 1 "protected: \.trellis/config\.yaml was deleted" yi env FAKE_TRELLIS_DELETE=.trellis/config.yaml $YUPD "$WY1"
+[ -f "$WY1/.trellis/config.yaml" ] && ok "Y: deleted config.yaml restored" || bad "Y: deleted config.yaml restored"
+check "Y: modifying big-question/ is a violation" 1 "protected: \.trellis/big-question/known\.md was modified" yi env FAKE_TRELLIS_TOUCH=.trellis/big-question/known.md $YUPD "$WY1"
+[ "$(cat "$WY1/.trellis/big-question/known.md")" = "known issue" ] && ok "Y: big-question/ restored" || bad "Y: big-question/ restored"
+check "Y: deleting .runtime/ file is a violation" 1 "protected: \.trellis/\.runtime/sessions/s1\.json was deleted" yi env FAKE_TRELLIS_DELETE=.trellis/.runtime/sessions/s1.json $YUPD "$WY1"
+[ -f "$WY1/.trellis/.runtime/sessions/s1.json" ] && ok "Y: .runtime/ file restored" || bad "Y: .runtime/ file restored"
+
+# 2) pre-update snapshot + AGENTS.md user-content check + dirty tree warn + upstreamBackup accuracy
+WY2="$WORK/y2"; mkproj "$WY2"
+printf "\n# MY PROJECT RULE\n" >> "$WY2/AGENTS.md"
+mkdir -p "$WY2/.trellis/.backup-2000-01-01T00-00-00-000Z"
+check "Y: update warns about dirty git tree and changed AGENTS.md user content" 0 "uncommitted change" yi env FAKE_TRELLIS_OVERWRITE_AGENTS="<!-- TRELLIS:START -->\nnew\n<!-- TRELLIS:END -->" $YUPD "$WY2"
+has "Y: warns when AGENTS.md user content changed" "content outside the Trellis/trellis-plus blocks changed"
+hasnt "Y: does not report stale pre-existing upstream .backup-*" "\.backup-2000-01-01"
+ls -d "$WY2"/.trellis/plus/backup/*/pre-update/AGENTS.md >/dev/null 2>&1 && ok "Y: pre-update/AGENTS.md snapshot exists" || bad "Y: pre-update/AGENTS.md snapshot exists"
+ls -d "$WY2"/.trellis/plus/backup/*/pre-update/.trellis/workflow.md >/dev/null 2>&1 && ok "Y: pre-update/.trellis/workflow.md snapshot exists" || bad "Y: pre-update/.trellis/workflow.md snapshot exists"
+check "Y: update reports only newly created upstream backup" 0 "\.backup-2099-01-01" yi env FAKE_TRELLIS_MKBACKUP=1 $YUPD "$WY2"
+
+# 3) config.yaml.trellis-new avoids false positive for --tune-context when upstream unchanged
+WY3="$WORK/y3"; fresh "$WY3"
+run $YAPP "$WY3" --all --tune-context; exit_is "Y: apply --all --tune-context" 0
+check "Y: update without real config diff skips config.yaml.trellis-new" 0 "Updated:" yi $YUPD "$WY3"
+[ ! -e "$WY3/.trellis/config.yaml.trellis-new" ] && ok "Y: no false-positive config.yaml.trellis-new" || bad "Y: no false-positive config.yaml.trellis-new"
+
+# 4) stale .plus-new cleaned after update overwrites managed file
+WY4="$WORK/y4"; mkproj "$WY4"
+echo "// local edit" >> "$WY4/.trellis/plus/gate.mjs"
+echo "// stale new" > "$WY4/.trellis/plus/gate.mjs.plus-new"
+check "Y: update removes stale .plus-new" 0 "removed stale \.trellis/plus/gate\.mjs\.plus-new" yi $YUPD "$WY4"
+[ ! -e "$WY4/.trellis/plus/gate.mjs.plus-new" ] && ok "Y: stale .plus-new gone" || bad "Y: stale .plus-new gone"
+
+# 5) loadManifest fail-fast on corrupted JSON
+WY5="$WORK/y5"; mkproj "$WY5"
+echo "{broken json" > "$WY5/.trellis/plus/manifest.json"
+check "Y: update refuses corrupted manifest.json" 2 "corrupted or invalid JSON" yi $YUPD "$WY5"
+check "Y: apply refuses corrupted manifest.json" 2 "corrupted or invalid JSON" $YAPP "$WY5" --all
+check "Y: doctor refuses corrupted manifest.json" 2 "corrupted or invalid JSON" $YDOC "$WY5"
+[ "$(cat "$WY5/.trellis/plus/manifest.json")" = "{broken json" ] && ok "Y: corrupted manifest.json left untouched" || bad "Y: corrupted manifest.json left untouched"
+
+# 6) orig/ safety: never save previous trellis-plus patch as upstream original; honest --force log; revert warn when orig missing
+WY6="$WORK/y6"; mkproj "$WY6"
+rm -rf "$WY6/.trellis/plus/orig"
+# Simulate an older trellis-plus patch whose sha matches manifest.pluginInjectSha
+echo "// old trellis-plus OpenCode patch" > "$WY6/.opencode/plugins/inject-subagent-context.js"
+python3 - "$WY6/.trellis/plus/manifest.json" "$WY6/.opencode/plugins/inject-subagent-context.js" <<'PY'
+import hashlib, json, sys
+m = json.load(open(sys.argv[1], encoding="utf8"))
+m["pluginInjectSha"] = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
+json.dump(m, open(sys.argv[1], "w", encoding="utf8"), indent=2)
+PY
+check "Y: apply refuses to save old patch as orig/ when orig missing" 0 "NOT saving the previous trellis-plus patch" $YAPP "$WY6" --all
+[ ! -e "$WY6/.trellis/plus/orig/.opencode/plugins/inject-subagent-context.js" ] && ok "Y: orig/ was not polluted with old patch" || bad "Y: orig/ was not polluted with old patch"
+check "Y: revert warns when orig/ is missing for patched inject plugin" 0 "backup missing in \.trellis/plus/orig" $YREV "$WY6"
+WY6B="$WORK/y6b"; mkproj "$WY6B"
+echo "// hand edit" >> "$WY6B/.opencode/plugins/inject-subagent-context.js"
+check "Y: --force with existing orig/ keeps existing upstream copy and logs honestly" 0 "existing upstream copy kept" $YAPP "$WY6B" --all --force
+
+# 7) pruneObsolete does not delete platform files when platform dir still exists without entry files
+WY7="$WORK/y7"; mkdir -p "$WY7"
+yi node "$TOOL/trellis-plus.mjs" install "$WY7" --codex -u luke >/dev/null 2>&1
+rm -f "$WY7/.codex/agents/trellis-implement.toml" "$WY7/.codex/agents/trellis-check.toml"
+check "Y: apply keeps Codex managed files when .codex/ exists without entry files" 0 "skipping prune to avoid accidental deletion" $YAPP "$WY7" --all
+[ -f "$WY7/.codex/agents/plus-design-reviewer.toml" ] && ok "Y: plus-design-reviewer.toml preserved" || bad "Y: plus-design-reviewer.toml preserved"
+
+# 8) stampVersion only touches top-level version, never nested version
+WY8="$WORK/y8"; mkproj "$WY8"
+python3 - "$WY8/.trellis/plus/plus.config.json" <<'PY'
+import sys
+open(sys.argv[1], "w", encoding="utf8").write('{\n  "custom": { "version": "0.1.0" },\n  "version": "1.0.0"\n}\n')
+PY
+check "Y: apply stamps only top-level version" 0 "version $TVER_RE" $YAPP "$WY8" --all
+python3 - "$WY8/.trellis/plus/plus.config.json" "$TV" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf8").read()
+expected = '{\n  "custom": { "version": "0.1.0" },\n  "version": "' + sys.argv[2] + '"\n}\n'
+assert s == expected, repr(s)
+PY
+[ $? -eq 0 ] && ok "Y: nested version and layout preserved byte-for-byte" || bad "Y: nested version and layout preserved byte-for-byte"
+
+# 9) doctor catches broken gate.mjs and failing Python parser check
+WY9="$WORK/y9"; mkproj "$WY9"
+echo "this is ( not valid js" > "$WY9/.trellis/plus/gate.mjs"
+check "Y: doctor reports broken gate.mjs as not runnable" 1 "gate\.mjs not runnable" $YDOC "$WY9"
+WY9B="$WORK/y9b"; mkproj "$WY9B"
+echo "raise RuntimeError('boom')" > "$WY9B/.trellis/scripts/common/workflow_phase.py"
+check "Y: doctor reports failing workflow_phase step parser" 1 "workflow_phase step parser check failed" $YDOC "$WY9B"
+fi
+
 echo
 echo "================ passed: $PASS   failed: $FAIL   skipped: $SKIP   (workdir: $WORK)"
 exit $FAIL

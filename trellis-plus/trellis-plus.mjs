@@ -11,9 +11,9 @@
  * Usage (the tool can live anywhere — pass the Trellis project path; no need to copy it into the project):
  *   node trellis-plus.mjs install [<project>] [-u <name>] [--<agent>...] [--agent <name>[,<name>...]] [--dry-run] [--allow-version] [--trellis-pkg <spec>] [--git-init]
  *                                          one command: pinned Trellis init (defaults to --opencode; supports --opencode, --codex, --omp, --pi and other Trellis agent flags) + apply --all + doctor
- *   node trellis-plus.mjs update [<project>] [--dry-run] [--allow-version] [--allow-downgrade] [--trellis-pkg <spec>]
+ *   node trellis-plus.mjs update [<project>] [--dry-run] [--force] [--allow-version] [--allow-downgrade] [--trellis-pkg <spec>]
  *                                          upgrade an installed project: pinned `trellis update --force` + apply (previous options) + doctor;
- *                                          your spec/ tasks/ workspace/ .developer .current-task config.yaml are kept byte for byte
+ *                                          your spec/ tasks/ workspace/ big-question/ .runtime/ .developer .current-task config.yaml .gitignore are kept byte for byte
  *   node trellis-plus.mjs apply  <project> [--dry-run] [--hard-gate] [--patch-plugin] [--tune-context]
  *                                          [--patch-agents] [--git-hook] [--coding-rules] [--all] [--force]
  *                                          (--all includes the coding rules in AGENTS.md; --no-coding-rules leaves them out / removes them)
@@ -34,7 +34,7 @@
  * Zero dependencies, Node >= 18.
  */
 import {
-  existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, copyFileSync, rmSync, chmodSync, realpathSync,
+  existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, lstatSync, readlinkSync, copyFileSync, rmSync, chmodSync, realpathSync,
 } from "node:fs"
 import { join, resolve, dirname, relative, sep } from "node:path"
 import { createHash } from "node:crypto"
@@ -244,6 +244,11 @@ function walk(dir, base = dir) {
     return d.isDirectory() ? walk(p, base) : [relative(base, p).split("\\").join("/")]
   })
 }
+function fileDigest(fullPath) {
+  const lst = lstatSync(fullPath)
+  if (lst.isSymbolicLink()) return `symlink:${readlinkSync(fullPath)}`
+  return shaBuf(readFileSync(fullPath))
+}
 
 // ───────────── platform content renderers ─────────────
 
@@ -338,8 +343,30 @@ function managedFiles() {
   return [...byRel.values()]
 }
 
-function loadManifest() {
-  try { return JSON.parse(readRel(P.manifest) ?? "null") ?? { files: {}, options: {} } } catch { return { files: {}, options: {} } }
+function loadManifest({ allowCorrupt = false } = {}) {
+  if (!exists(P.manifest)) return { files: {}, options: {} }
+  const raw = readRel(P.manifest)
+  try {
+    const doc = JSON.parse(raw)
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error("root must be a JSON object")
+    if (!doc.files || typeof doc.files !== "object" || Array.isArray(doc.files)) doc.files = {}
+    if (!doc.options || typeof doc.options !== "object" || Array.isArray(doc.options)) doc.options = {}
+    return doc
+  } catch (e) {
+    if (allowCorrupt) {
+      log.warn(`${P.manifest} is not valid JSON (${e.message}) — continuing without manifest metadata`)
+      return { files: {}, options: {} }
+    }
+    log.err(`${P.manifest} is corrupted or invalid JSON (${e.message}) — refusing to continue so previous options and file tracking are not overwritten. Restore it from git or ${P.backup}/*/protected/${P.manifest}.`)
+    return null
+  }
+}
+
+function cleanPlusNew(rel) {
+  const p = rel + ".plus-new"
+  if (!exists(p)) return
+  if (!DRY) rmSync(abs(p), { force: true })
+  log.info(`removed stale ${p}`)
 }
 
 function installFiles(manifest) {
@@ -347,12 +374,12 @@ function installFiles(manifest) {
   for (const { rel, content, createOnly } of managedFiles()) {
     const cur = readRel(rel)
     if (cur === null) { writeRel(rel, content); manifest.files[rel] = sha(content); created++; log.ok(`created ${rel}`); continue }
-    if (cur === content) { manifest.files[rel] = sha(content); same++; continue }
+    if (cur === content) { manifest.files[rel] = sha(content); cleanPlusNew(rel); same++; continue }
     if (createOnly) { kept++; log.info(`kept ${rel} (project-owned config)`); continue }
     const ours = manifest.files[rel] === sha(cur)
     const forced = FORCE || (FORCE_MANAGED && !rel.startsWith(".trellis/spec/")) // update: overwrite, but never local edits inside spec/
     if (ours || forced) {
-      backup(rel); writeRel(rel, content); manifest.files[rel] = sha(content); updated++
+      backup(rel); writeRel(rel, content); manifest.files[rel] = sha(content); cleanPlusNew(rel); updated++
       log.ok(`updated ${rel}${forced && !ours ? " (overwrote local edits, backup kept)" : ""}`)
     } else {
       kept++
@@ -364,18 +391,29 @@ function installFiles(manifest) {
   const plusGitignore = `${P.plusDir}/.gitignore`
   const curIgnore = readRel(plusGitignore)
   if (curIgnore === null) writeRel(plusGitignore, "backup/\norig/\n*.plus-new\n")
-  else if (!/^orig\/?$/m.test(curIgnore)) writeRel(plusGitignore, (curIgnore.endsWith("\n") ? curIgnore : curIgnore + "\n") + "orig/\n")
+  else if (!/^orig\/?$/m.test(curIgnore)) { backup(plusGitignore); writeRel(plusGitignore, (curIgnore.endsWith("\n") ? curIgnore : curIgnore + "\n") + "orig/\n") }
   log.info(`managed files: ${created} created, ${updated} updated, ${same} unchanged, ${kept} kept`)
+}
+
+function isPlatformManagedPath(p, rel) {
+  const cmdDir = dirname(p.commandTarget("x"))
+  return rel.startsWith(`${p.agentsDir}/`) || rel.startsWith(`${p.skillsDir}/`) || rel.startsWith(`${cmdDir}/`)
 }
 
 /** Files an older trellis-plus installed that this version no longer ships (v1.1: three reviewers, alignment skill, rubric, alignment template). */
 function pruneObsolete(manifest) {
   const current = new Set(managedFiles().map((e) => e.rel))
+  const detectedIds = new Set(detectPlatforms().map((p) => p.id))
   let removed = 0
   for (const rel of Object.keys(manifest.files)) {
     if (current.has(rel)) continue
     const cur = readRel(rel)
     if (cur === null) { delete manifest.files[rel]; continue }
+    const keptPlatform = PLATFORMS.find((p) => !detectedIds.has(p.id) && exists(p.dir) && isPlatformManagedPath(p, rel))
+    if (keptPlatform) {
+      log.warn(`kept ${rel} (${keptPlatform.dir}/ exists, though its entry files were not detected — skipping prune to avoid accidental deletion)`)
+      continue
+    }
     if (manifest.files[rel] === sha(cur) || FORCE) {
       backup(rel)
       if (!DRY) { rmSync(abs(rel)); pruneEmptyDirs(dirname(rel)) }
@@ -545,15 +583,24 @@ function patchOpenCodeInjectPlugin(rel, manifest) {
     log.err(`${rel}: hash mismatch (expected upstream ${exp}, got ${curHash.slice(0, 12)}) — locally edited or upstream changed; plugin NOT replaced (use --force to overwrite)`)
     return false
   }
-  if (!DRY && (isUpstream || !exists(origRel(rel)))) {
-    const dst = abs(origRel(rel))
-    mkdirSync(dirname(dst), { recursive: true })
-    copyFileSync(abs(rel), dst)
+  if (isUpstream) {
+    if (!DRY) {
+      const dst = abs(origRel(rel))
+      const sameOrig = existsSync(dst) && shaBuf(readFileSync(dst)) === curHash
+      if (!sameOrig) {
+        mkdirSync(dirname(dst), { recursive: true })
+        copyFileSync(abs(rel), dst)
+      }
+    }
+  } else if (isPrevOurs && !exists(origRel(rel))) {
+    log.warn(`${rel}: upstream backup missing in ${origRel(rel)} — NOT saving the previous trellis-plus patch as upstream original (if you revert later, run \`trellis update\` to restore upstream)`)
   }
   writeIf(rel, desired)
   if (manifest) manifest.pluginInjectSha = desiredHash
-  if (!isUpstream && !isPrevOurs) log.warn(`${rel}: replaced with --force (original saved in ${origRel(rel)})`)
-  else log.ok(`${rel}: subagent context moved to child-session transform (+ plus-design-reviewer artifacts)`)
+  if (!isUpstream && !isPrevOurs) {
+    const origNote = exists(origRel(rel)) ? `; existing upstream copy kept in ${origRel(rel)}` : ""
+    log.warn(`${rel}: replaced with --force (previous copy backed up in ${P.backup}/${stamp}/${rel}${origNote})`)
+  } else log.ok(`${rel}: subagent context moved to child-session transform (+ plus-design-reviewer artifacts)`)
   return true
 }
 
@@ -614,7 +661,7 @@ function patchPlugins(platforms = detectPlatforms(), manifest = null) {
   return good
 }
 
-function unpatchPlugins() {
+function unpatchPlugins(manifest = null) {
   for (const p of PLATFORMS) {
     if (!p.pluginPatch || !p.pluginFile) continue
     const t = readRel(p.pluginFile)
@@ -637,6 +684,11 @@ function unpatchPlugins() {
           pruneEmptyDirs(dirname(orig))
         }
         log.ok(`${p.injectPluginFile} restored`)
+      } else if (exists(p.injectPluginFile)) {
+        const curBuf = readFileSync(abs(p.injectPluginFile))
+        const curSha = shaBuf(curBuf)
+        const isPatched = Boolean(manifest?.pluginInjectSha && curSha === manifest.pluginInjectSha) || curBuf.toString("utf8").includes("trellis-plus OpenCode patch")
+        if (isPatched) log.warn(`${p.injectPluginFile}: backup missing in ${orig} — cannot restore upstream automatically (run \`npx @mindfoldhq/trellis@${TRELLIS_PIN ?? "0.6.17"} update\` or copy it from .trellis/.backup-*)`)
       }
     }
   }
@@ -869,7 +921,66 @@ function preflight() {
   return ok
 }
 
-/** plus.config.json is project-owned: apply only (re)writes its `version` key, text-level, so every other key and the layout stay as the user left them. */
+function replaceTopLevelJsonString(cur, targetKey, newValue) {
+  let i = 0
+  const n = cur.length
+  const skipWs = () => { while (i < n && /\s/.test(cur[i])) i++ }
+  const readStr = () => {
+    const start = i
+    if (cur[i] !== '"') return null
+    i++
+    while (i < n) {
+      if (cur[i] === "\\") { i += 2; continue }
+      if (cur[i] === '"') { i++; return { start, end: i, value: JSON.parse(cur.slice(start, i)) } }
+      i++
+    }
+    return null
+  }
+  const skipValue = () => {
+    skipWs()
+    const ch = cur[i]
+    if (ch === '"') return readStr() !== null
+    if (ch === "{" || ch === "[") {
+      const close = ch === "{" ? "}" : "]"
+      let depth = 1
+      i++
+      while (i < n && depth > 0) {
+        if (cur[i] === '"') { if (!readStr()) return false; continue }
+        if (cur[i] === ch) depth++
+        else if (cur[i] === close) depth--
+        i++
+      }
+      return depth === 0
+    }
+    while (i < n && !/[\s,}\]]/.test(cur[i])) i++
+    return true
+  }
+  skipWs()
+  if (cur[i] !== "{") return null
+  i++
+  while (i < n) {
+    skipWs()
+    if (cur[i] === "}") return null
+    const key = readStr()
+    if (!key) return null
+    skipWs()
+    if (cur[i] !== ":") return null
+    i++
+    skipWs()
+    if (key.value === targetKey) {
+      const val = readStr()
+      if (!val) return null
+      return cur.slice(0, val.start) + JSON.stringify(newValue) + cur.slice(val.end)
+    }
+    if (!skipValue()) return null
+    skipWs()
+    if (cur[i] === ",") i++
+    else if (cur[i] !== "}") return null
+  }
+  return null
+}
+
+/** plus.config.json is project-owned: apply only (re)writes its top-level `version` key, text-level, so every other key and the layout stay as the user left them. */
 function stampVersion() {
   const rel = `${P.plusDir}/plus.config.json`
   const cur = readRel(rel)
@@ -877,7 +988,8 @@ function stampVersion() {
   let doc
   try { doc = JSON.parse(cur) } catch { log.warn(`${rel} is not valid JSON — version not stamped`); return }
   if (doc && doc.version === TOOL_VERSION) return
-  let next = typeof doc?.version === "string" ? cur.replace(/("version"\s*:\s*)"[^"]*"/, (_, p) => `${p}"${TOOL_VERSION}"`) : /^\{[ \t]*\r?\n/.test(cur) ? cur.replace(/^\{[ \t]*\r?\n/, `{\n  "version": "${TOOL_VERSION}",\n`) : cur.replace(/^\{/, `{\n  "version": "${TOOL_VERSION}",`)
+  const replacedTop = typeof doc?.version === "string" ? replaceTopLevelJsonString(cur, "version", TOOL_VERSION) : null
+  let next = replacedTop !== null ? replacedTop : /^\{[ \t]*\r?\n/.test(cur) ? cur.replace(/^\{[ \t]*\r?\n/, `{\n  "version": "${TOOL_VERSION}",\n`) : cur.replace(/^\{/, `{\n  "version": "${TOOL_VERSION}",`)
   try { if (JSON.parse(next).version !== TOOL_VERSION) throw new Error("x") } catch { next = JSON.stringify({ version: TOOL_VERSION, ...doc }, null, 2) + "\n" }
   writeIf(rel, next)
   log.ok(`${rel}: version ${TOOL_VERSION}${doc?.version ? ` (was ${doc.version})` : ""}`)
@@ -887,6 +999,7 @@ function cmdApply() {
   console.log(`trellis-plus apply${DRY ? " (dry-run)" : ""}`)
   if (!preflight()) return 2
   const manifest = loadManifest()
+  if (!manifest) return 2
   const prev = manifest.options ?? {}
   if (opt("align-skill")) log.warn("--align-skill is gone in v2: clarification uses /grill-me when you have it (optional, skipped if not installed); the option is ignored")
   const opts = {
@@ -929,6 +1042,7 @@ function cmdDoctor() {
   console.log("trellis-plus doctor")
   if (!preflight()) return 2
   const manifest = loadManifest()
+  if (!manifest) return 2
   const problems = []
   for (const { rel, content, createOnly } of managedFiles()) {
     const cur = readRel(rel)
@@ -978,15 +1092,19 @@ function cmdDoctor() {
   // parser sanity: the python step extractor must still find the new steps
   const py = runPython(["-c", "import sys; sys.path.insert(0, '.trellis/scripts'); from common.workflow_phase import get_step; print(all(get_step(s) for s in ('1.6','1.7','2.4','2.5')))"], { cwd: ROOT })
   if (py.error) log.warn(`Python >= 3.9 not found — skipped workflow_phase step parser check (tried: python3, python${IS_WIN ? ", py -3" : ""}; or set TRELLIS_PYTHON)`)
-  else if (py.status === 0 && py.stdout.trim() !== "True") problems.push("get_context --mode phase --step 1.6/1.7/2.4/2.5 cannot find the new steps")
+  else if (py.status !== 0) problems.push(`workflow_phase step parser check failed (${(py.stderr || py.stdout || "").trim().split("\n")[0] || `exit ${py.status}`})`)
+  else if (py.stdout.trim() !== "True") problems.push("get_context --mode phase --step 1.6/1.7/2.4/2.5 cannot find the new steps")
   if (exists(".trellis/plus/gate.mjs")) {
     const g = spawnSync(process.execPath, [abs(".trellis/plus/gate.mjs"), "gates"], { encoding: "utf8" })
     if (g.status === 2) log.warn(`plus.config.json: ${((g.stderr || "").trim().split("\n")[0] || "invalid profile / gates").replace(/^trellis-plus gate: /, "")} — every gate command exits 2 until this is fixed`)
     else if (g.status === 0) { const off = (g.stdout.match(/^  \w+ +(?:warn|off) .*$/gm) || []).map((l) => l.trim().split(/\s+/).slice(0, 2).join("="))
       if (off.length) log.info(`gate switches that are not "error": ${off.join(", ")} (node .trellis/plus/gate.mjs gates)`) }
   }
-  const node = spawnSync(process.execPath, [abs(".trellis/plus/gate.mjs")], { encoding: "utf8" })
-  if (node.status !== 0 && !exists(".trellis/plus/gate.mjs")) problems.push("gate.mjs not runnable")
+  if (!exists(".trellis/plus/gate.mjs")) problems.push("gate.mjs not runnable (missing)")
+  else {
+    const node = spawnSync(process.execPath, [abs(".trellis/plus/gate.mjs")], { encoding: "utf8" })
+    if (node.status !== 0) problems.push("gate.mjs not runnable")
+  }
 
   if (problems.length === 0) { log.ok("everything in place"); return 0 }
   problems.forEach((p) => log.err(p))
@@ -1166,41 +1284,113 @@ function cmdInstall() {
 
 // ───────────── update: upgrade an installed project, keep the user's Trellis traces ─────────────
 
-/** What `update` must never lose. The first five are upstream's own PROTECTED_PATHS (trellis update never touches them); the last
- *  three are project configuration that `trellis update --force` DOES overwrite (config.yaml is verified: it is rewritten) or that is ours. */
+/** What `update` must never lose. The first five are upstream's own PROTECTED_PATHS (trellis update never touches them); the rest
+ *  are project knowledge/runtime data, project configuration that `trellis update --force` DOES overwrite (config.yaml / .gitignore), or ours. */
 const PROTECTED = [".trellis/workspace", ".trellis/tasks", ".trellis/spec", ".trellis/.developer", ".trellis/.current-task",
-  ".trellis/config.yaml", ".trellis/plus/plus.config.json", ".trellis/plus/manifest.json"]
-/** Expected to be rewritten by `trellis update --force`: put the user's copy back quietly. Everything else changing is a violation. */
-const RESTORE_QUIETLY = new Set([".trellis/config.yaml"])
+  ".trellis/big-question", ".trellis/.runtime",
+  ".trellis/config.yaml", ".trellis/.gitignore", ".trellis/plus/plus.config.json", ".trellis/plus/manifest.json"]
+/** Expected to be rewritten by `trellis update --force`: put the user's copy back quietly (unless deleted, which is a violation). */
+const RESTORE_QUIETLY = new Set([".trellis/config.yaml", ".trellis/.gitignore"])
+/** Mixed/managed files backed up before `trellis update --force` so user customizations can be verified and recovered. */
+const MIXED_WATCHED = ["AGENTS.md", ".codex/config.toml", ".claude/settings.json"]
+const TRELLIS_BLOCK_RE = /<!-- TRELLIS:START -->[\s\S]*?<!-- TRELLIS:END -->/
 
 const semver = (v) => String(v).trim().split("-")[0].split(".").map((n) => parseInt(n, 10) || 0)
 const cmpVer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) { if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0) ? -1 : 1 } return 0 }
 
-/** rel path -> sha256 of every file under the protected paths (files and directories). */
+/** rel path -> digest of every file under the protected paths (files and directories; handles symlinks safely). */
 function protectedHashes() {
   const out = new Map()
   for (const pp of PROTECTED) {
-    if (!exists(pp)) continue
-    if (statSync(abs(pp)).isDirectory()) for (const f of walk(abs(pp))) out.set(`${pp}/${f}`, shaBuf(readFileSync(abs(`${pp}/${f}`))))
-    else out.set(pp, shaBuf(readFileSync(abs(pp))))
+    if (!existsSync(abs(pp))) {
+      try { if (lstatSync(abs(pp)).isSymbolicLink()) out.set(pp, fileDigest(abs(pp))) } catch { /* missing */ }
+      continue
+    }
+    const lst = lstatSync(abs(pp))
+    if (lst.isSymbolicLink()) out.set(pp, fileDigest(abs(pp)))
+    else if (lst.isDirectory()) for (const f of walk(abs(pp))) out.set(`${pp}/${f}`, fileDigest(abs(`${pp}/${f}`)))
+    else out.set(pp, fileDigest(abs(pp)))
   }
   return out
 }
 
 function snapshotProtected(hashes) {
   const dir = join(abs(P.backup), stamp, "protected")
-  for (const rel of hashes.keys()) { const dst = join(dir, rel); mkdirSync(dirname(dst), { recursive: true }); copyFileSync(abs(rel), dst) }
+  for (const [rel, digest] of hashes.entries()) {
+    const dst = join(dir, rel)
+    mkdirSync(dirname(dst), { recursive: true })
+    if (digest.startsWith("symlink:")) {
+      const target = readlinkSync(abs(rel))
+      writeFileSync(dst + ".plus-symlink", target)
+    } else copyFileSync(abs(rel), dst)
+  }
   return dir
 }
 
-/** Keep the three newest backup directories plus the three newest protected snapshots; everything older is deleted
- *  (the protected snapshots are full copies of spec/tasks/workspace, the others are overwritten managed files). */
+function preUpdatePaths() {
+  const out = new Set([...MIXED_WATCHED, P.workflow, P.taskpy])
+  for (const p of detectPlatforms()) {
+    for (const rel of Object.values(p.patchAgentFiles)) out.add(rel)
+    if (p.pluginFile) out.add(p.pluginFile)
+    if (p.injectPluginFile) out.add(p.injectPluginFile)
+  }
+  return [...out]
+}
+
+function snapshotPreUpdate() {
+  const dir = join(abs(P.backup), stamp, "pre-update")
+  const hashes = new Map()
+  for (const rel of preUpdatePaths()) {
+    if (!exists(rel)) continue
+    const dst = join(dir, rel)
+    mkdirSync(dirname(dst), { recursive: true })
+    copyFileSync(abs(rel), dst)
+    hashes.set(rel, shaBuf(readFileSync(abs(rel))))
+  }
+  const gi = gitInfo()
+  if (gi) {
+    const hookFile = join(gi.hooksDir, "pre-commit")
+    if (existsSync(hookFile)) {
+      const dst = join(dir, ".git-hooks/pre-commit")
+      mkdirSync(dirname(dst), { recursive: true })
+      copyFileSync(hookFile, dst)
+    }
+  }
+  return { dir, hashes }
+}
+
+function stripTrailingBlanks(s) {
+  return s.replace(/\r\n/g, "\n").replace(/\n+$/, "")
+}
+function stripContextBlock(s) {
+  return s.replace(CFG_RE, "\n")
+}
+function extractAgentsUserContent(s) {
+  return s.replace(/\r\n/g, "\n").replace(TRELLIS_BLOCK_RE, "").replace(RULES_RE, "").replace(/[ \t]+$/gm, "").trim()
+}
+function listUpstreamBackups() {
+  if (!existsSync(abs(".trellis"))) return []
+  return readdirSync(abs(".trellis")).filter((n) => n.startsWith(".backup-")).sort()
+}
+function warnDirtyGitTree() {
+  const gi = gitInfo()
+  if (!gi) return
+  const paths = [".trellis", "AGENTS.md", ".opencode", ".codex", ".omp", ".pi", ".agents", ".claude"].filter((p) => exists(p))
+  if (!paths.length) return
+  const st = run("git", ["-C", ROOT, "status", "--porcelain", "--", ...paths])
+  if (st.status === 0 && st.stdout.trim()) {
+    const count = st.stdout.trim().split(/\r?\n/).length
+    log.warn(`working tree has ${count} uncommitted change(s) under Trellis/platform paths — commit or stash first for easier diff/rollback (continuing)`)
+  }
+}
+
+/** Keep the three newest backup directories plus the three newest protected/pre-update snapshots; everything older is deleted. */
 function pruneSnapshots(keep = 3) {
   const root = abs(P.backup)
   if (!existsSync(root)) return
   const dirs = readdirSync(root).filter((d) => { try { return statSync(join(root, d)).isDirectory() } catch { return false } }).sort()
   const keepSet = new Set(dirs.slice(-keep))
-  for (const d of dirs.filter((d) => existsSync(join(root, d, "protected"))).slice(-keep)) keepSet.add(d)
+  for (const d of dirs.filter((d) => existsSync(join(root, d, "protected")) || existsSync(join(root, d, "pre-update"))).slice(-keep)) keepSet.add(d)
   for (const d of dirs) if (!keepSet.has(d)) rmSync(join(root, d), { recursive: true, force: true })
 }
 
@@ -1213,8 +1403,15 @@ function verifyProtected(before, snapDir) {
     const cur = after.get(rel) ?? null
     if (cur === h) continue
     mkdirSync(dirname(abs(rel)), { recursive: true })
+    if (h.startsWith("symlink:")) {
+      const target = h.slice("symlink:".length)
+      try { rmSync(abs(rel), { force: true }) } catch { /* ignore */ }
+      log.warn(`${rel}: symlink ${cur === null ? "was deleted" : "was modified"} (target was ${target})`)
+      violations.push(`${rel} ${cur === null ? "was deleted" : "was modified"} (symlink target saved in ${relative(ROOT, snapDir)})`)
+      continue
+    }
     copyFileSync(join(snapDir, rel), abs(rel))
-    if (RESTORE_QUIETLY.has(rel)) log.info(`${rel}: Trellis rewrote it, your version was put back`)
+    if (cur !== null && RESTORE_QUIETLY.has(rel)) log.info(`${rel}: Trellis rewrote it, your version was put back`)
     else violations.push(`${rel} ${cur === null ? "was deleted" : "was modified"} — restored from ${relative(ROOT, snapDir)}`)
   }
   for (const rel of after.keys()) {
@@ -1226,6 +1423,12 @@ function verifyProtected(before, snapDir) {
   return violations
 }
 
+function formatPlannedOptions(prev) {
+  if (ALL || Object.keys(prev).length === 0) return "all (--all)"
+  const enabled = Object.entries(prev).filter(([, v]) => Boolean(v)).map(([k]) => k)
+  return enabled.length ? enabled.join(", ") : "none (base workflow + managed files only)"
+}
+
 function cmdUpdate() {
   console.log(`trellis-plus update${DRY ? " (dry-run)" : ""}`)
   if (!loadToolVersion()) return 2
@@ -1235,6 +1438,7 @@ function cmdUpdate() {
   // 1. versions: Trellis may only move up to the pinned version (or stay)
   const projVer = (readRel(".trellis/.version") ?? "").trim()
   const manifest = loadManifest()
+  if (!manifest) return 2
   const fromPlus = manifest.version ?? "unknown"
   let migrate = false
   if (!projVer) {
@@ -1251,12 +1455,14 @@ function cmdUpdate() {
   const before = protectedHashes()
   const dirs = PROTECTED.filter(exists)
   log.info(`protected (kept as they are): ${dirs.join(", ")}  [${before.size} files]`)
+  warnDirtyGitTree()
 
   if (DRY) {
     console.log(`  plan: snapshot the protected files to ${P.backup}/<time>/protected/`)
+    console.log(`  plan: snapshot mixed/managed files (AGENTS.md, workflow.md, task.py, platform configs/agents/plugins, git hook) to ${P.backup}/<time>/pre-update/`)
     console.log(`  plan: (cd ${shq(ROOT)}) ${inv.cmd} ${args.join(" ")}   [${inv.label}]`)
     console.log("  plan: verify the protected files, restore changed/deleted files and remove added ones")
-    console.log("  plan: apply with your previous options (everything if none recorded), then doctor")
+    console.log(`  plan: apply with options: ${formatPlannedOptions(manifest.options ?? {})}, then doctor`)
     const d = run(inv.cmd, [...inv.pre, "update", "--dry-run", ...(migrate ? ["--migrate"] : []), ...(flag("allow-downgrade") ? ["--allow-downgrade"] : [])], { cwd: ROOT, encoding: "utf8" })
     if (d.status === 0) console.log("\n  what `trellis update` would change (read-only preview):\n" + d.stdout.split("\n").map((l) => "    " + l).join("\n"))
     else log.warn("could not run the read-only `trellis update --dry-run` preview")
@@ -1265,22 +1471,66 @@ function cmdUpdate() {
   }
 
   // 2. snapshot, update, verify
+  const beforeConfig = exists(".trellis/config.yaml") ? readRel(".trellis/config.yaml") : null
+  const beforeGitignore = exists(".trellis/.gitignore") ? readRel(".trellis/.gitignore") : null
+  const beforeAgents = exists(RULES_FILE) ? readRel(RULES_FILE) : null
+  const beforeUpstreamBackups = new Set(listUpstreamBackups())
   const snapDir = snapshotProtected(before)
+  const preSnap = snapshotPreUpdate()
   log.ok(`protected files copied to ${relative(ROOT, snapDir)}`)
+  if (preSnap.hashes.size) log.ok(`pre-update snapshot saved to ${relative(ROOT, preSnap.dir)}  [${preSnap.hashes.size} files]`)
   pruneSnapshots()
   log.info(`running: ${inv.cmd} ${args.join(" ")}   [${inv.label}]`)
   const r = run(inv.cmd, args, { cwd: ROOT, stdio: "inherit" })
   const freshConfig = exists(".trellis/config.yaml") ? readRel(".trellis/config.yaml") : null
+  const freshGitignore = exists(".trellis/.gitignore") ? readRel(".trellis/.gitignore") : null
+  const afterUpstreamBackup = listUpstreamBackups().filter((n) => !beforeUpstreamBackups.has(n)).pop() ?? null
   const violations = verifyProtected(before, snapDir)
   const newVer = (readRel(".trellis/.version") ?? "").trim()
   const failed = r.error || r.status !== 0
-  if (violations.length) { violations.forEach((v) => log.err(`protected: ${v}`)); log.err("trellis update touched files it must not touch — they were restored/removed. Stopping before apply.") ; return 1 }
-  if (failed) { log.err(`trellis update failed (${r.error ? r.error.message : `exit ${r.status}`}). Protected files are intact. Fix the cause and re-run \`update\` (it is safe to repeat), or run \`doctor --fix\`.`); return 1 }
-  if (newVer !== projVer && freshConfig !== null && freshConfig !== readRel(".trellis/config.yaml")) {
-    writeRel(".trellis/config.yaml.trellis-new", freshConfig)
-    log.warn(`Trellis changed versions (${projVer || "unknown"} -> ${newVer || "unknown"}): its new config.yaml is saved as .trellis/config.yaml.trellis-new — merge any new sections into your config.yaml`)
+  const recoveryHint = `Pre-update snapshot: ${relative(ROOT, preSnap.dir)}${afterUpstreamBackup ? `; upstream backup: .trellis/${afterUpstreamBackup}/` : ""}. Non-protected files may already reflect \`trellis update --force\` — run \`doctor --fix\` after resolving the issue to re-apply trellis-plus patches.`
+  if (violations.length) {
+    violations.forEach((v) => log.err(`protected: ${v}`))
+    log.err(`trellis update touched files it must not touch — they were restored/removed. Stopping before apply. ${recoveryHint}`)
+    return 1
   }
-  if (!checkTrellisVersion()) return 1
+  if (failed) {
+    log.err(`trellis update failed (${r.error ? r.error.message : `exit ${r.status}`}). Protected files are intact. ${recoveryHint} Re-run \`update\` (safe to repeat) once the cause is fixed.`)
+    return 1
+  }
+  if (beforeConfig !== null && freshConfig !== null && stripTrailingBlanks(freshConfig) !== stripTrailingBlanks(stripContextBlock(beforeConfig))) {
+    writeRel(".trellis/config.yaml.trellis-new", freshConfig)
+    log.warn(`Trellis supplied a different config.yaml: saved as .trellis/config.yaml.trellis-new — merge any new sections into your config.yaml (your copy was kept)`)
+  }
+  if (beforeGitignore !== null && freshGitignore !== null && stripTrailingBlanks(freshGitignore) !== stripTrailingBlanks(beforeGitignore)) {
+    writeRel(".trellis/.gitignore.trellis-new", freshGitignore)
+    log.warn(`Trellis supplied a different .trellis/.gitignore: saved as .trellis/.gitignore.trellis-new — merge any new rules into your .trellis/.gitignore (your copy was kept)`)
+  }
+  // Verify user content outside managed blocks in AGENTS.md and note changes to other mixed config files.
+  if (beforeAgents !== null) {
+    const afterAgents = readRel(RULES_FILE)
+    if (afterAgents === null) {
+      log.warn(`${RULES_FILE} was removed by trellis update — pre-update copy is in ${relative(ROOT, preSnap.dir)}/${RULES_FILE}`)
+    } else {
+      const userBefore = extractAgentsUserContent(beforeAgents)
+      const userAfter = extractAgentsUserContent(afterAgents)
+      if (userBefore && userBefore !== userAfter) {
+        log.warn(`${RULES_FILE}: content outside the Trellis/trellis-plus blocks changed during trellis update — compare with ${relative(ROOT, preSnap.dir)}/${RULES_FILE}`)
+      }
+    }
+  }
+  for (const rel of [".codex/config.toml", ".claude/settings.json"]) {
+    const prevHash = preSnap.hashes.get(rel)
+    if (!prevHash) continue
+    const curHash = exists(rel) ? shaBuf(readFileSync(abs(rel))) : null
+    if (curHash !== prevHash) {
+      log.info(`${rel}: ${curHash === null ? "removed" : "modified"} by trellis update — pre-update copy saved in ${relative(ROOT, preSnap.dir)}/${rel}`)
+    }
+  }
+  if (!checkTrellisVersion()) {
+    log.err(`Stopping before apply. ${recoveryHint}`)
+    return 1
+  }
 
   // 3. apply: previous options (everything when none were recorded), overwriting managed files outside spec/
   console.log("")
@@ -1289,25 +1539,24 @@ function cmdUpdate() {
   FORCE_MANAGED = true
   UPDATING = true
   const a = cmdApply()
-  if (a !== 0) { log.err("apply failed — fix the problems above, then re-run `update` or `doctor --fix`"); return a }
+  if (a !== 0) { log.err(`apply failed — fix the problems above, then re-run \`update\` or \`doctor --fix\`. ${recoveryHint}`); return a }
 
   // 4. doctor
   console.log("")
   const d = cmdDoctor()
   if (d !== 0) return d
-  const upstreamBackup = existsSync(abs(".trellis")) ? readdirSync(abs(".trellis")).filter((n) => n.startsWith(".backup-")).sort().pop() : null
   const platforms = detectPlatforms()
   console.log(`\nUpdated: Trellis ${projVer || "?"} -> ${newVer || TRELLIS_PIN}, trellis-plus ${fromPlus} -> ${TOOL_VERSION}. ${platforms.length ? `Restart your ${platformNames(platforms)} session.` : "Restart your agent session."}`)
-  console.log(`Backups: ${relative(ROOT, snapDir) || snapDir} (your protected files)${upstreamBackup ? `, .trellis/${upstreamBackup}/ (files Trellis overwrote)` : ""}, ${P.backup}/${stamp}/ (files trellis-plus overwrote)`)
+  console.log(`Backups: ${relative(ROOT, snapDir) || snapDir} (your protected files)${preSnap.hashes.size ? `, ${relative(ROOT, preSnap.dir)} (pre-update files)` : ""}${afterUpstreamBackup ? `, .trellis/${afterUpstreamBackup}/ (files Trellis overwrote)` : ""}, ${P.backup}/${stamp}/ (files trellis-plus overwrote)`)
   return 0
 }
 
 function cmdRevert() {
   console.log("trellis-plus revert")
-  const m0 = loadManifest()
-  unpatchWorkflow(); unpatchTaskPy(); unpatchPlugins(); unpatchConfig(); unpatchAgents(); unpatchRules(m0); uninstallHook(m0)
+  const m0 = loadManifest({ allowCorrupt: true })
+  unpatchWorkflow(); unpatchTaskPy(); unpatchPlugins(m0); unpatchConfig(); unpatchAgents(); unpatchRules(m0); uninstallHook(m0)
   if (flag("purge")) {
-    const m = loadManifest()
+    const m = loadManifest({ allowCorrupt: true })
     for (const rel of Object.keys(m.files)) if (!rel.endsWith("plus.config.json") && exists(rel)) { if (!DRY) { rmSync(abs(rel)); pruneEmptyDirs(dirname(rel)) } log.ok(`removed ${rel}`) }
     if (!DRY) rmSync(abs(P.manifest), { force: true })
   } else log.info("new files (agents, skills, gate, templates, guides) kept; add --purge to delete them")

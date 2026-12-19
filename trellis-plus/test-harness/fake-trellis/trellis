@@ -143,7 +143,7 @@ case "$1" in
     # `update --force` rewrites every Trellis-managed file, config.yaml included (what the real 0.6.17 does)
     for f in .trellis/workflow.md .trellis/scripts/task.py .trellis/config.yaml; do cp "$FAKE_TRELLIS_BASE/$f" "$PWD/$f"; done
     if [ -d "$PWD/.opencode" ]; then
-      for f in .opencode/lib/trellis-context.js .opencode/agents/trellis-implement.md .opencode/agents/trellis-check.md; do cp "$FAKE_TRELLIS_BASE/$f" "$PWD/$f"; done
+      for f in .opencode/lib/trellis-context.js .opencode/plugins/inject-subagent-context.js .opencode/agents/trellis-implement.md .opencode/agents/trellis-check.md; do cp "$FAKE_TRELLIS_BASE/$f" "$PWD/$f"; done
     fi
     [ -f "$PWD/.codex/agents/trellis-implement.toml" ] && write_codex_files
     [ -f "$PWD/.omp/agents/trellis-implement.md" ] && write_omp_files

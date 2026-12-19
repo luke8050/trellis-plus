@@ -24,7 +24,7 @@ Phase 3: 3.3 spec update → 3.4 commit   (the git hook checks tests + OCR triag
 - Overrides `trellis-brainstorm`: in 1.1 do NOT write design.md / implement.md (1.6 does, new session); write prd.md once, after the clarification; read code only via research/code-map.md or a targeted `git grep`.
 - Phases hand over through files; one fresh session per stage; `GATE usage <TASK_DIR> --phase <name> --tokens <n>` records tokens.
 - 1.6 `[required · once]` Plan documents (M/L): code-grounded `design.md` / `implement.md`, `GATE lint-plan` passes
-- 1.7 `[required · L only · repeatable]` Design review: one `plus-design-reviewer`, max 2 rounds, every blocker answered, `GATE design-review` passes
+- 1.7 `[required · L only · once]` Design review: one `plus-design-reviewer`, max 1 round, every blocker answered, `GATE design-review` passes
 - 2.4 `[required · repeatable]` Test gate: every changed Service/Controller has a changed JUnit5 unit test
 - 2.5 `[required · repeatable]` OCR review: alibaba/open-code-review + severity-aware triage
 - Do NOT run `task.py start` before the tier's gates pass. Do NOT commit (3.4) before 2.4 and 2.5 pass.

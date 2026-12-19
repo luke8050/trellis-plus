@@ -20,7 +20,7 @@
     "highRiskRefs": 5
   },
   "review": {
-    "maxRounds": 2
+    "maxRounds": 1
   },
   "profile": "standard",
   "bugfix": {

@@ -6,13 +6,13 @@ Preconditions: tier M/L, `GATE align {TASK_DIR}` passes; L: `research/code-map.m
 2. `GATE lint-plan {TASK_DIR}` must exit 0. It costs no tokens: fix exactly what it lists.
 3. M: show the user design.md section 0 and wait for approval, then 1.3. L: continue with 1.7.
 
-#### 1.7 Design review `[required · L · repeatable, max 2 rounds]`
+#### 1.7 Design review `[required · L · once, max 1 round]`
 
 S/M: skip. L: after 1.6 passes, in a fresh session.
 
 [Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code]
 
-Dispatch ONE `plus-design-reviewer`. The prompt MUST start with `Active task: <task path from task.py current>` followed by `Round: N`, and say it is already the reviewer and must not dispatch other agents. It writes `{TASK_DIR}/reviews/design-review.md`.
+Dispatch ONE `plus-design-reviewer`. The prompt MUST start with `Active task: <task path from task.py current>` followed by `Round: 1`, and say it is already the reviewer and must not dispatch other agents. It writes `{TASK_DIR}/reviews/design-review.md`.
 
 [/Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code]
 
@@ -25,6 +25,6 @@ Perform the review yourself by following your platform's `plus-design-reviewer` 
 Then, in the main session:
 
 1. Read the report (header: `阻塞：N`, `需人工确认：M`). Do NOT edit yet: list every blocker / 需人工确认 item with evidence and your proposed change or rebuttal, and wait for the user's decision. Then edit the documents and answer each blocker in `{TASK_DIR}/reviews/design-review-resolution.md`, one line per blocker number: `- #3 采纳 — <what changed>` or `- #4 驳回 — <evidence: path:line or a prd.md quote>`. Rejecting without evidence fails the gate.
-2. Round 2 only if blockers were fixed substantively: copy `design-review.md` to `design-review.r1.md`, dispatch again with `Round: 2` and `Changed sections: <list>` (the reviewer re-checks only those and the old blockers). Never a third round: show the user what is still open.
+2. Max 1 round: do NOT dispatch a second `plus-design-reviewer` round. After editing the documents and writing `design-review-resolution.md`, show the user what was changed and what is still open.
 3. `GATE design-review {TASK_DIR}` must exit 0. A human decides: show the user the remaining 需人工确认 items and how the blockers were handled; if 3 or more need a human, offer `/plus-grill-design` (or skill `plus-grill-design`). Never declare the design approved yourself. Editing documents after the review only produces a warning.
 4. Do not repeat `GATE lint-plan`: 1.4 (`task.py start`) re-runs the tier's gates.

@@ -123,6 +123,8 @@ const P = {
   plusDir: ".trellis/plus",
   manifest: ".trellis/plus/manifest.json",
   backup: ".trellis/plus/backup",
+  orig: ".trellis/plus/orig",
+  templateHashes: ".trellis/.template-hashes.json",
 }
 
 const PLATFORMS = [
@@ -142,6 +144,7 @@ const PLATFORMS = [
     patchAgentFormat: "md-eof",
     pluginPatch: "opencode-context",
     pluginFile: ".opencode/lib/trellis-context.js",
+    injectPluginFile: ".opencode/plugins/inject-subagent-context.js",
   },
   {
     id: "codex",
@@ -219,6 +222,7 @@ const detectPlatforms = () => PLATFORMS.filter(isPlatformInitialized)
 const platformNames = (ps) => ps.map((p) => p.label).join(" / ")
 const readRel = (rel) => (exists(rel) ? readFileSync(abs(rel), "utf8") : null)
 const sha = (s) => createHash("sha256").update(s).digest("hex")
+const shaBuf = (b) => createHash("sha256").update(b).digest("hex")
 const stamp = new Date().toISOString().replace(/[:.]/g, "-")
 const backedUp = new Set()
 
@@ -357,7 +361,10 @@ function installFiles(manifest) {
     }
   }
   pruneObsolete(manifest)
-  if (!exists(`${P.plusDir}/.gitignore`)) writeRel(`${P.plusDir}/.gitignore`, "backup/\n*.plus-new\n")
+  const plusGitignore = `${P.plusDir}/.gitignore`
+  const curIgnore = readRel(plusGitignore)
+  if (curIgnore === null) writeRel(plusGitignore, "backup/\norig/\n*.plus-new\n")
+  else if (!/^orig\/?$/m.test(curIgnore)) writeRel(plusGitignore, (curIgnore.endsWith("\n") ? curIgnore : curIgnore + "\n") + "orig/\n")
   log.info(`managed files: ${created} created, ${updated} updated, ${same} unchanged, ${kept} kept`)
 }
 
@@ -505,17 +512,63 @@ const OMP_SET_NEW = 'const TRELLIS_AGENTS = new Set(["trellis-implement", "trell
 const PI_NORM_ORIG = 'return name.startsWith("trellis-") ? name : `trellis-${name}`;'
 const PI_NORM_NEW = 'return name.startsWith("trellis-") || name === "plus-design-reviewer" ? name : `trellis-${name}`; // trellis-plus'
 
-function patchOnePlugin(p) {
+const OPENCODE_INJECT_ASSET = () => readFileSync(join(ASSETS, "patches", "opencode-inject-subagent-context.js"), "utf8")
+const origRel = (rel) => `${P.orig}/${rel}`
+
+function readTemplateHash(rel) {
+  const raw = readRel(P.templateHashes)
+  if (!raw) return null
+  try {
+    const h = JSON.parse(raw)?.hashes?.[rel]
+    return typeof h === "string" && h ? h : null
+  } catch {
+    return null
+  }
+}
+
+function patchOpenCodeInjectPlugin(rel, manifest) {
+  if (!exists(rel)) { log.err(`${rel} not found`); return false }
+  const desired = OPENCODE_INJECT_ASSET()
+  const desiredHash = sha(desired)
+  const curBuf = readFileSync(abs(rel))
+  const cur = curBuf.toString("utf8")
+  if (cur === desired) {
+    if (manifest) manifest.pluginInjectSha = desiredHash
+    return true
+  }
+  const curHash = shaBuf(curBuf)
+  const upstreamHash = readTemplateHash(rel)
+  const isUpstream = upstreamHash !== null && curHash === upstreamHash
+  const isPrevOurs = Boolean(manifest?.pluginInjectSha && curHash === manifest.pluginInjectSha)
+  if (!isUpstream && !isPrevOurs && !FORCE) {
+    const exp = upstreamHash ? upstreamHash.slice(0, 12) : "missing in .template-hashes.json"
+    log.err(`${rel}: hash mismatch (expected upstream ${exp}, got ${curHash.slice(0, 12)}) — locally edited or upstream changed; plugin NOT replaced (use --force to overwrite)`)
+    return false
+  }
+  if (!DRY && (isUpstream || !exists(origRel(rel)))) {
+    const dst = abs(origRel(rel))
+    mkdirSync(dirname(dst), { recursive: true })
+    copyFileSync(abs(rel), dst)
+  }
+  writeIf(rel, desired)
+  if (manifest) manifest.pluginInjectSha = desiredHash
+  if (!isUpstream && !isPrevOurs) log.warn(`${rel}: replaced with --force (original saved in ${origRel(rel)})`)
+  else log.ok(`${rel}: subagent context moved to child-session transform (+ plus-design-reviewer artifacts)`)
+  return true
+}
+
+function patchOnePlugin(p, manifest) {
   if (!p.pluginPatch || !p.pluginFile) return true
   const t = readRel(p.pluginFile)
   if (t === null) { log.err(`${p.pluginFile} not found`); return false }
   if (p.pluginPatch === "opencode-context") {
-    if (t.includes(CTX_NEW)) return true
-    if (t.includes(CTX_V11)) { writeIf(p.pluginFile, t.replace(CTX_V11, CTX_NEW)); log.ok("trellis-context.js: v1.1 reviewer pattern upgraded to plus-design-reviewer"); return true }
-    if (!t.includes(CTX_ORIG)) { log.err("trellis-context.js: TRELLIS_SUBAGENT_RE line not found — upstream changed; plugin NOT patched"); return false }
-    writeIf(p.pluginFile, t.replace(CTX_ORIG, CTX_NEW))
-    log.ok("trellis-context.js: plus reviewers excluded from the per-turn breadcrumb")
-    return true
+    let ctxOk = false
+    if (t.includes(CTX_NEW)) ctxOk = true
+    else if (t.includes(CTX_V11)) { writeIf(p.pluginFile, t.replace(CTX_V11, CTX_NEW)); log.ok("trellis-context.js: v1.1 reviewer pattern upgraded to plus-design-reviewer"); ctxOk = true }
+    else if (!t.includes(CTX_ORIG)) { log.err("trellis-context.js: TRELLIS_SUBAGENT_RE line not found — upstream changed; plugin NOT patched"); ctxOk = false }
+    else { writeIf(p.pluginFile, t.replace(CTX_ORIG, CTX_NEW)); log.ok("trellis-context.js: plus reviewers excluded from the per-turn breadcrumb"); ctxOk = true }
+    const injectOk = p.injectPluginFile ? patchOpenCodeInjectPlugin(p.injectPluginFile, manifest) : true
+    return ctxOk && injectOk
   }
   if (p.pluginPatch === "omp-extension") {
     let nt = t
@@ -538,19 +591,25 @@ function patchOnePlugin(p) {
   return true
 }
 
-function pluginPatchedFor(p) {
-  if (!p.pluginPatch || !p.pluginFile) return true
+function pluginProblemsFor(p) {
+  const out = []
+  if (!p.pluginPatch || !p.pluginFile) return out
   const t = readRel(p.pluginFile) ?? ""
-  if (p.pluginPatch === "opencode-context") return t.includes(CTX_NEW)
-  if (p.pluginPatch === "omp-extension") return t.includes(OMP_TYPE_NEW) && t.includes(OMP_JSONL_NEW) && t.includes(OMP_SET_NEW)
-  if (p.pluginPatch === "pi-extension") return t.includes(PI_NORM_NEW)
-  return true
+  if (p.pluginPatch === "opencode-context") {
+    if (!t.includes(CTX_NEW)) out.push(`${p.pluginFile} patch missing`)
+    if (p.injectPluginFile && readRel(p.injectPluginFile) !== OPENCODE_INJECT_ASSET()) out.push(`${p.injectPluginFile} patch missing or outdated`)
+  } else if (p.pluginPatch === "omp-extension") {
+    if (!(t.includes(OMP_TYPE_NEW) && t.includes(OMP_JSONL_NEW) && t.includes(OMP_SET_NEW))) out.push(`${p.pluginFile} patch missing`)
+  } else if (p.pluginPatch === "pi-extension") {
+    if (!t.includes(PI_NORM_NEW)) out.push(`${p.pluginFile} patch missing`)
+  }
+  return out
 }
 
-function patchPlugins(platforms = detectPlatforms()) {
+function patchPlugins(platforms = detectPlatforms(), manifest = null) {
   let good = true
   for (const p of platforms) {
-    if (p.pluginPatch) good = patchOnePlugin(p) && good
+    if (p.pluginPatch) good = patchOnePlugin(p, manifest) && good
   }
   return good
 }
@@ -559,12 +618,27 @@ function unpatchPlugins() {
   for (const p of PLATFORMS) {
     if (!p.pluginPatch || !p.pluginFile) continue
     const t = readRel(p.pluginFile)
-    if (t === null) continue
-    let nt = t
-    if (p.pluginPatch === "opencode-context") nt = nt.replace(CTX_NEW, CTX_ORIG).replace(CTX_V11, CTX_ORIG)
-    else if (p.pluginPatch === "omp-extension") nt = nt.replace(OMP_TYPE_NEW, OMP_TYPE_ORIG).replace(OMP_JSONL_NEW, OMP_JSONL_ORIG).replace(OMP_SET_NEW, OMP_SET_ORIG)
-    else if (p.pluginPatch === "pi-extension") nt = nt.replace(PI_NORM_NEW, PI_NORM_ORIG)
-    if (nt !== t) { writeIf(p.pluginFile, nt); log.ok(`${p.pluginFile} restored`) }
+    if (t !== null) {
+      let nt = t
+      if (p.pluginPatch === "opencode-context") nt = nt.replace(CTX_NEW, CTX_ORIG).replace(CTX_V11, CTX_ORIG)
+      else if (p.pluginPatch === "omp-extension") nt = nt.replace(OMP_TYPE_NEW, OMP_TYPE_ORIG).replace(OMP_JSONL_NEW, OMP_JSONL_ORIG).replace(OMP_SET_NEW, OMP_SET_ORIG)
+      else if (p.pluginPatch === "pi-extension") nt = nt.replace(PI_NORM_NEW, PI_NORM_ORIG)
+      if (nt !== t) { writeIf(p.pluginFile, nt); log.ok(`${p.pluginFile} restored`) }
+    }
+    if (p.injectPluginFile) {
+      const orig = origRel(p.injectPluginFile)
+      if (exists(orig)) {
+        const origContent = readFileSync(abs(orig))
+        if (!DRY) {
+          backup(p.injectPluginFile)
+          mkdirSync(dirname(abs(p.injectPluginFile)), { recursive: true })
+          writeFileSync(abs(p.injectPluginFile), origContent)
+          rmSync(abs(orig), { force: true })
+          pruneEmptyDirs(dirname(orig))
+        }
+        log.ok(`${p.injectPluginFile} restored`)
+      }
+    }
   }
 }
 
@@ -577,13 +651,14 @@ context_injection:
 `
 const CFG_RE = /\n# trellis-plus:begin context-injection[\s\S]*?# trellis-plus:end context-injection\n/
 
-function patchConfig() {
+function patchConfig(opts = {}) {
   const t = readRel(P.config)
   if (t === null) { log.err(`${P.config} not found`); return false }
+  if (!opts.patchPlugin) log.warn("config.yaml: --tune-context raises max_total_bytes to 256 KB — without --patch-plugin this accumulates in parent session history")
   if (CFG_RE.test(t)) { writeIf(P.config, t.replace(CFG_RE, () => "\n" + CFG_BLOCK)); return true }
   if (/^context_injection\s*:/m.test(t)) { log.warn("config.yaml already has an active context_injection section — left untouched"); return false }
   writeIf(P.config, (t.endsWith("\n") ? t : t + "\n") + "\n" + CFG_BLOCK)
-  log.ok("config.yaml: context_injection limits raised")
+  log.ok(`config.yaml: context_injection limits raised${opts.patchPlugin ? " (child-session only with --patch-plugin)" : ""}`)
   return true
 }
 const unpatchConfig = () => { const t = readRel(P.config); if (t && CFG_RE.test(t)) { writeIf(P.config, t.replace(CFG_RE, "")); log.ok("config.yaml restored") } }
@@ -829,10 +904,10 @@ function cmdApply() {
   if (opts.hardGate) good = patchTaskPy() && good; else if (exists(P.taskpy)) log.info("hard gate not enabled (add --hard-gate to make `task.py start` enforce the tier gates)")
   if (opts.patchPlugin) {
     const withPlugin = platforms.filter((p) => p.pluginPatch)
-    if (withPlugin.length) good = patchPlugins(withPlugin) && good
+    if (withPlugin.length) good = patchPlugins(withPlugin, manifest) && good
     else log.info("plugin / extension patch skipped (no detected platform requires it)")
   }
-  if (opts.tuneContext) good = patchConfig() && good
+  if (opts.tuneContext) good = patchConfig(opts) && good
   if (opts.patchAgents) {
     if (platforms.length) good = patchAgents(platforms) && good
     else log.info("agent prompts patch skipped (no supported platform detected)")
@@ -879,7 +954,7 @@ function cmdDoctor() {
   if (o.hardGate && !TASKPY_RE.test(readRel(P.taskpy) ?? "")) problems.push("task.py hard gate missing")
   if (o.patchPlugin) {
     for (const p of platforms) {
-      if (p.pluginPatch && !pluginPatchedFor(p)) problems.push(`${p.pluginFile} patch missing`)
+      if (p.pluginPatch) problems.push(...pluginProblemsFor(p))
     }
   }
   if (o.tuneContext && !CFG_RE.test(readRel(P.config) ?? "")) problems.push("config.yaml context_injection block missing")
@@ -1098,7 +1173,6 @@ const PROTECTED = [".trellis/workspace", ".trellis/tasks", ".trellis/spec", ".tr
 /** Expected to be rewritten by `trellis update --force`: put the user's copy back quietly. Everything else changing is a violation. */
 const RESTORE_QUIETLY = new Set([".trellis/config.yaml"])
 
-const shaBuf = (b) => createHash("sha256").update(b).digest("hex")
 const semver = (v) => String(v).trim().split("-")[0].split(".").map((n) => parseInt(n, 10) || 0)
 const cmpVer = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) { if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0) ? -1 : 1 } return 0 }
 

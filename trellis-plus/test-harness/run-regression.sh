@@ -152,7 +152,7 @@ if want A; then
 echo "== A. install / idempotency / doctor / parser / breadcrumbs / plugin / upgrade / revert"
 W1="$WORK/a"; fresh "$W1"
 cp "$W1/.trellis/workflow.md" "$WORK/o.workflow"; cp "$W1/.trellis/scripts/task.py" "$WORK/o.task"
-cp "$W1/.opencode/lib/trellis-context.js" "$WORK/o.ctx"; cp "$W1/.trellis/config.yaml" "$WORK/o.config"
+cp "$W1/.opencode/lib/trellis-context.js" "$WORK/o.ctx"; cp "$W1/.opencode/plugins/inject-subagent-context.js" "$WORK/o.inject"; cp "$W1/.trellis/config.yaml" "$WORK/o.config"
 cp "$W1/.opencode/agents/trellis-implement.md" "$WORK/o.impl"; cp "$W1/.opencode/agents/trellis-check.md" "$WORK/o.check"
 run node "$TOOL/trellis-plus.mjs" apply "$W1" --all;           exit_is "apply --all (project path as argument, cwd elsewhere)" 0
 snap "$W1" > "$WORK/s1"; run node "$TOOL/trellis-plus.mjs" apply "$W1" --all; snap "$W1" > "$WORK/s2"
@@ -282,7 +282,7 @@ if [ -n "$V11_TOOL" ] && [ -f "$V11_TOOL/trellis-plus.mjs" ]; then
 else skip "v1.1 -> v2 upgrade (set V11_TOOL=<v1.1 trellis-plus dir>)"; fi
 run node "$TOOL/trellis-plus.mjs" apply "$W1" --align-skill foo;  has "--align-skill is reported as gone" "--align-skill is gone"
 run node "$TOOL/trellis-plus.mjs" revert "$W1" --purge
-for p in ".trellis/workflow.md:o.workflow" ".trellis/scripts/task.py:o.task" ".opencode/lib/trellis-context.js:o.ctx" ".trellis/config.yaml:o.config" ".opencode/agents/trellis-implement.md:o.impl" ".opencode/agents/trellis-check.md:o.check"; do
+for p in ".trellis/workflow.md:o.workflow" ".trellis/scripts/task.py:o.task" ".opencode/lib/trellis-context.js:o.ctx" ".opencode/plugins/inject-subagent-context.js:o.inject" ".trellis/config.yaml:o.config" ".opencode/agents/trellis-implement.md:o.impl" ".opencode/agents/trellis-check.md:o.check"; do
   cmp -s "$W1/${p%%:*}" "$WORK/${p##*:}" && ok "revert restores ${p%%:*} byte-for-byte" || bad "revert restores ${p%%:*}"
 done
 ( cd "$BASE" && find . -type f -not -name '*.pyc' | sort | xargs sha256sum ) > "$WORK/base.sum"
@@ -829,9 +829,9 @@ check "missing header line 阻塞 fails" 1 '阻塞：N" missing' $G design-revie
 reverse "header 阻塞 required" 1 'if (blockers === null) rep.error(' 'if (false) rep.error(' chk 1 '阻塞：N" missing' $G design-review "$T"
 report 1 2 1 "$ROWS2"; sedi '/^需人工确认：/d' "$R/design-review.md"
 check "missing header line 需人工确认 fails" 1 '需人工确认：M" missing' $G design-review "$T"
-report 3 2 1 "$ROWS2"; resolution "- #1 采纳 — 已在 5.1 增加查重步骤" "- #2 采纳 — 已补充 409 说明"
-check "round 3 only warns (human decides)" 0 "WARN  round 3 exceeds review.maxRounds=2" $G design-review "$T"
-reverse "round limit warning" 1 'if (round !== null && round > cfg.review.maxRounds)' 'if (false)' chk 0 "round 3 exceeds" $G design-review "$T"
+report 2 2 1 "$ROWS2"; resolution "- #1 采纳 — 已在 5.1 增加查重步骤" "- #2 采纳 — 已补充 409 说明"
+check "round 2 only warns (maxRounds=1, human decides)" 0 "WARN  round 2 exceeds review.maxRounds=1" $G design-review "$T"
+reverse "round limit warning" 1 'if (round !== null && round > cfg.review.maxRounds)' 'if (false)' chk 0 "round 2 exceeds" $G design-review "$T"
 report 1 2 3 "$ROWS2"
 check "3+ items for a human → suggests /plus-grill-design" 0 "consider /plus-grill-design" $G design-review "$T"
 report 1 2 1 "$ROWS2"; python3 -c 'import os,sys,time; t=time.time()+30; os.utime(sys.argv[1], (t,t))' "$W/$T/design.md"
@@ -1468,9 +1468,9 @@ echo "== M. shipped assets: reviewer agent, token budget of the workflow blocks,
 AG="$TOOL/assets/agents/plus-design-reviewer.md"
 [ "$(ls "$TOOL/assets/agents" | tr '\n' ' ')" = "plus-design-reviewer.md " ] && ok "exactly one reviewer agent is shipped (no accuracy/coverage/impact trio)" || bad "exactly one reviewer agent is shipped"
 agent_ok() { local f="$1"; head -1 "$f" | grep -q '^---$' && ! grep -q '^model:' "$f" && grep -q 'Recursion Guard' "$f" \
-  && for k in 需求覆盖矩阵 问题清单 假设清单 需人工确认 已检查 '^阻塞：<' '^轮次：<' '^需人工确认：<' 'design-review.md' 'Round: N' 'Changed sections'; do grep -qE -- "$k" "$f" || { echo "missing: $k"; return 1; }; done \
+  && for k in 需求覆盖矩阵 问题清单 假设清单 需人工确认 已检查 '^阻塞：<' '^轮次：<' '^需人工确认：<' 'design-review.md' 'Round: 1' 'Max 1 round' '<!-- trellis-hook-injected -->'; do grep -qE -- "$k" "$f" || { echo "missing: $k"; return 1; }; done \
   && ! grep -qE '\[(需求文档|设计文档|代码).*(路径|目录)\]' "$f"; }
-check "reviewer agent: frontmatter, no model:, recursion guard, the five output parts, header lines, incremental round 2, no unreplaced [路径] placeholders" 0 - agent_ok "$AG"
+check "reviewer agent: frontmatter, no model:, recursion guard, the five output parts, header lines, max 1 round, dual-mode hook marker, no unreplaced [路径] placeholders" 0 - agent_ok "$AG"
 cp "$AG" "$WORK/agent.bad"; edit "$WORK/agent.bad" "mode: subagent" $'mode: subagent\nmodel: some-model'
 check "reverse: an agent that pins a model is rejected" 1 - agent_ok "$WORK/agent.bad"
 cp "$AG" "$WORK/agent.bad2"; edit "$WORK/agent.bad2" "需人工确认：<需人工确认一节的条数>" "（头部被删）"
@@ -3003,6 +3003,153 @@ check "TRELLIS_PYTHON overrides old python3/python on PATH" 0 "Installed: Trelli
 # 4) Agent & command templates note Windows `python` fallback (Option A)
 grep -q 'or `python` on Windows' "$TOOL/assets/agents/plus-design-reviewer.md" && ok "plus-design-reviewer.md notes Windows python fallback" || bad "plus-design-reviewer.md missing Windows python note"
 grep -q 'or `python` on Windows' "$TOOL/assets/commands/plus-grill-design.md" && ok "plus-grill-design.md notes Windows python fallback" || bad "plus-grill-design.md missing Windows python note"
+fi
+
+############################################################################################################
+if want X; then
+echo "== X. OpenCode child-session subagent transform plugin, artifact reservation, plus-design-reviewer injection & hash guard"
+WX="$WORK/x"; fresh "$WX"
+run node "$TOOL/trellis-plus.mjs" apply "$WX" --all; exit_is "X: apply --all installs child-transform plugin" 0
+run node "$TOOL/trellis-plus.mjs" doctor "$WX"; exit_is "X: doctor passes with child-transform plugin" 0
+
+# Runtime behavior tests against the installed OpenCode plugin
+run env -u TRELLIS_CONTEXT_ID node - "$WX" <<'MJS'
+import assert from "node:assert/strict"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+
+const dir = process.argv[2]
+const taskRel = ".trellis/tasks/01-01-demo"
+const taskDir = join(dir, taskRel)
+const otherRel = ".trellis/tasks/01-02-other"
+mkdirSync(taskDir, { recursive: true })
+mkdirSync(join(dir, otherRel), { recursive: true })
+mkdirSync(join(dir, ".trellis", ".runtime", "sessions"), { recursive: true })
+mkdirSync(join(dir, ".trellis", "spec", "demo"), { recursive: true })
+
+// Parent session points to taskRel
+writeFileSync(
+  join(dir, ".trellis", ".runtime", "sessions", "opencode_parent-ses.json"),
+  JSON.stringify({ current_task: taskRel }),
+)
+
+// Specs (~28 KB total) + artifacts (~14 KB total) + tight 20 KB total budget
+const bigSpec1 = "S1-CONTENT\n" + "a".repeat(12000)
+const bigSpec2 = "S2-CONTENT\n" + "b".repeat(12000)
+writeFileSync(join(dir, ".trellis", "spec", "demo", "s1.md"), bigSpec1)
+writeFileSync(join(dir, ".trellis", "spec", "demo", "s2.md"), bigSpec2)
+writeFileSync(
+  join(taskDir, "implement.jsonl"),
+  JSON.stringify({ file: ".trellis/spec/demo/s1.md", reason: "spec 1" }) + "\n" +
+  JSON.stringify({ file: ".trellis/spec/demo/s2.md", reason: "spec 2" }) + "\n",
+)
+writeFileSync(
+  join(taskDir, "check.jsonl"),
+  JSON.stringify({ file: ".trellis/spec/demo/s1.md", reason: "check spec 1" }) + "\n",
+)
+writeFileSync(join(taskDir, "prd.md"), "PRD-BODY\n" + "p".repeat(3000))
+writeFileSync(join(taskDir, "design.md"), "DESIGN-BODY\n" + "d".repeat(5000))
+writeFileSync(join(taskDir, "implement.md"), "IMPLEMENT-BODY\n" + "i".repeat(5000))
+writeFileSync(
+  join(dir, ".trellis", "config.yaml"),
+  "context_injection:\n  max_file_bytes: 32768\n  max_artifact_bytes: 65536\n  max_total_bytes: 20000\n",
+)
+
+const mod = await import(pathToFileURL(join(dir, ".opencode/plugins/inject-subagent-context.js")).href)
+const hooks = await mod.default({ directory: dir, platform: "darwin", env: {} })
+const before = hooks["tool.execute.before"]
+const transform = hooks["experimental.chat.messages.transform"]
+
+// 1) bash still gets TRELLIS_CONTEXT_ID
+const bashOut = { args: { command: "echo hi" } }
+await before({ tool: "bash", sessionID: "parent-ses" }, bashOut)
+assert.match(bashOut.args.command, /TRELLIS_CONTEXT_ID=/)
+
+// 2) task does NOT inline specs/artifacts and overwrites conflicting Active task hint
+const taskOut = {
+  args: {
+    subagent_type: "trellis-implement",
+    prompt: `Active task: ${otherRel}\nImplement feature X`,
+  },
+}
+await before({ tool: "task", sessionID: "parent-ses" }, taskOut)
+assert.ok(taskOut.args.prompt.length < 300, `parent prompt should stay small, got ${taskOut.args.prompt.length}`)
+assert.ok(taskOut.args.prompt.includes(`Active task: ${taskRel}`), "parent taskDir should overwrite stale hint")
+assert.ok(!taskOut.args.prompt.includes("PRD-BODY"), "parent prompt must not contain prd body")
+assert.ok(!taskOut.args.prompt.includes("S1-CONTENT"), "parent prompt must not contain spec body")
+
+// 3) plus-design-reviewer in tool.execute.before also gets Active task prepended without inlining
+const revTaskOut = { args: { subagent_type: "plus-design-reviewer", prompt: "Round: 1\nReview design" } }
+await before({ tool: "task", sessionID: "parent-ses" }, revTaskOut)
+assert.ok(revTaskOut.args.prompt.startsWith(`Active task: ${taskRel}\n\nRound: 1`))
+assert.ok(!revTaskOut.args.prompt.includes("DESIGN-BODY"))
+
+// 4) child transform for trellis-implement: reserves budget for artifacts, degrades specs, adds degraded warning
+const childMsgs1 = [
+  { info: { role: "user", agent: "trellis-implement", sessionID: "child-impl-1" }, parts: [{ type: "text", text: taskOut.args.prompt }] },
+]
+await transform({}, { messages: childMsgs1 })
+assert.equal(childMsgs1[0].parts.length, 2)
+const inj1 = childMsgs1[0].parts[0].text
+assert.ok(childMsgs1[0].parts[0].synthetic === true)
+assert.ok(inj1.includes("<!-- trellis-hook-injected -->"))
+assert.ok(inj1.includes("PRD-BODY") && inj1.includes("DESIGN-BODY") && inj1.includes("IMPLEMENT-BODY"), "all 3 artifacts preserved under tight budget")
+assert.ok(inj1.includes("[Trellis: not inlined (total context limit reached)"), "overflowing specs degraded to index lines")
+assert.ok(inj1.includes("You MUST Read any index-listed or truncated file"), "degraded warning added")
+assert.ok(!inj1.includes("All dev specs are injected above"), "stale unconditional wording suppressed when degraded")
+
+// 5) snapshot cache & first-user anchoring on multi-turn / task_id resume
+writeFileSync(join(taskDir, "prd.md"), "PRD-MODIFIED-AFTER-TURN-1")
+const childMsgs2 = [
+  { info: { role: "user", agent: "trellis-implement", sessionID: "child-impl-1" }, parts: [{ type: "text", text: taskOut.args.prompt }] },
+  { info: { role: "assistant", sessionID: "child-impl-1" }, parts: [{ type: "text", text: "working..." }] },
+  { info: { role: "user", agent: "build", sessionID: "child-impl-1" }, parts: [{ type: "text", text: "follow-up" }] },
+]
+await transform({}, { messages: childMsgs2 })
+assert.equal(childMsgs2[0].parts.length, 2, "anchored to first user message")
+assert.equal(childMsgs2[2].parts.length, 1, "later user message untouched")
+assert.equal(childMsgs2[0].parts[0].text, inj1, "cached snapshot reused across turns")
+
+// 6) plus-design-reviewer child transform: injects prd/design/implement ONLY (no specs from jsonl)
+writeFileSync(join(taskDir, "prd.md"), "PRD-FOR-REVIEWER")
+const revMsgs = [
+  { info: { role: "user", agent: "plus-design-reviewer", sessionID: "child-rev-1" }, parts: [{ type: "text", text: revTaskOut.args.prompt }] },
+]
+await transform({}, { messages: revMsgs })
+assert.equal(revMsgs[0].parts.length, 2)
+const revInj = revMsgs[0].parts[0].text
+assert.ok(revInj.includes("<!-- trellis-hook-injected -->"))
+assert.ok(revInj.includes("PRD-FOR-REVIEWER") && revInj.includes("DESIGN-BODY") && revInj.includes("IMPLEMENT-BODY"))
+assert.ok(!revInj.includes("S1-CONTENT") && !revInj.includes("s1.md"), "reviewer must not get implement.jsonl/check.jsonl specs")
+
+// 7) main session build agent is untouched
+const mainMsgs = [
+  { info: { role: "user", agent: "build", sessionID: "parent-ses" }, parts: [{ type: "text", text: "hello" }] },
+]
+await transform({}, { messages: mainMsgs })
+assert.equal(mainMsgs[0].parts.length, 1, "main session untouched")
+
+console.log("PLUGIN_BEHAVIOR_OK")
+MJS
+exit_is "X: plugin runtime tests (slim parent, child transform, budget reservation, cache, reviewer)" 0
+has "X: all runtime assertions passed" "PLUGIN_BEHAVIOR_OK"
+
+# Hash guard: local edit blocks apply without --force, succeeds with --force
+WX2="$WORK/x2"; fresh "$WX2"
+echo "// hand edit" >> "$WX2/.opencode/plugins/inject-subagent-context.js"
+run node "$TOOL/trellis-plus.mjs" apply "$WX2" --all
+exit_is "X: locally edited inject-subagent-context.js refuses overwrite without --force" 1
+has "X: reports hash mismatch" "hash mismatch"
+run node "$TOOL/trellis-plus.mjs" apply "$WX2" --all --force
+exit_is "X: --force overwrites locally edited inject-subagent-context.js" 0
+has "X: warns about --force overwrite" "replaced with --force"
+
+# --tune-context without --patch-plugin warns about parent session accumulation
+WX3="$WORK/x3"; fresh "$WX3"
+run node "$TOOL/trellis-plus.mjs" apply "$WX3" --tune-context
+exit_is "X: apply --tune-context succeeds" 0
+has "X: warns when --tune-context used without --patch-plugin" "without --patch-plugin this accumulates in parent session history"
 fi
 
 echo

@@ -35,7 +35,7 @@ node trellis-plus.mjs revert <project> [--purge]
 ```
 Phase 1  按下列顺序执行（编号是 Trellis 的步骤 id，不是先后序号）：
          1.0 创建任务 + 定级（AI 建议 → 用户选 → gate tier） → [L] 1.2 勘探(code-map) → 1.1 澄清（建议输入 /grill-me，没装可跳过；结论记入 prd.md 决策记录，没有可写 `无：原因`），gate align
-         → [新会话] 1.6 起草 design/implement，gate lint-plan → [L，新会话] 1.7 评审(≤2 轮)，gate design-review
+         → [新会话] 1.6 起草 design/implement，gate lint-plan → [L，新会话] 1.7 评审(最多 1 轮)，gate design-review
          → 1.3 配置上下文 → 1.4 start（硬门禁复查）
 Phase 2  2.1 实现 → 2.2 check → 2.4 单测门禁 → 2.5 OCR（critical/high 修复后才重跑，最多 2 次）
 Phase 3  gate pre-commit → 提交（git hook 再查一遍已暂存文件）

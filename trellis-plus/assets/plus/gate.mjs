@@ -73,7 +73,7 @@ const DEFAULT_CONFIG = {
     anchorSymbolWindow: 15,
     highRiskRefs: 5, // a symbol with >= this many references must be marked 高风险 in design.md section 7
   },
-  review: { maxRounds: 2 },
+  review: { maxRounds: 1 },
   bugfix: { scopeLock: "confirm", warnFiles: 5, warnLines: 200 }, // flow bugfix: a changed file outside bugfix.md 允许改动文件: "confirm" = blocks until user confirms in 8 范围确认 or adds to 4 (default) | "error" = strict allowlist (4 only) | "off"; the size hints only warn
   profile: "standard", // preset of the gate switches: "standard" (v2 default) | "strict" | "light"; `gates.<name>` overrides single gates
   gates: {}, // { align | lintPlan | designReview | manifests | test | ocr | hook : "error" | "warn" | "off" }
@@ -1116,7 +1116,7 @@ function designReview(taskDir, cfg, ti = taskTier(taskDir)) {
   const ref = existsSync(join(rdir, "design-review-resolution.md")) ? join(rdir, "design-review-resolution.md") : join(rdir, "design-review.md")
   const refTime = statSync(ref).mtimeMs
   const later = [prdSource(taskDir).path, join(taskDir, "design.md"), join(taskDir, "implement.md")].filter((f) => existsSync(f) && statSync(f).mtimeMs > refTime + 1000).map((f) => basename(f))
-  if (later.length) rep.warn(`${later.join(", ")} changed after the review was written — fine for blocker fixes; if the change is substantive run round ${(round ?? 1) + 1}`)
+  if (later.length) rep.warn(`${later.join(", ")} changed after the review was written — fine for blocker fixes${(round ?? 1) < cfg.review.maxRounds ? `; if the change is substantive run round ${(round ?? 1) + 1}` : "; review the changes with the user"}`)
   return rep
 }
 

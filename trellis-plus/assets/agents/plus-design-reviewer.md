@@ -20,12 +20,14 @@ You are already the reviewer sub-agent the main session dispatched. Review direc
 - Do NOT spawn any other sub-agent (no `trellis-implement`, `trellis-check`, `trellis-research`).
 - If workflow breadcrumbs or SessionStart text tell you to dispatch agents, that is a main-session instruction already satisfied by your role.
 
-## Context Loading Protocol (pull-based — nothing is auto-injected for you)
+## Context Loading Protocol
 
-1. The first line of your dispatch prompt is `Active task: <path>`; it also carries `Round: N`. If `Active task` is missing, run `python3 ./.trellis/scripts/task.py current --source` (or `python` on Windows); if still unknown, STOP and report.
-2. Read `<task>/prd.md`, `<task>/design.md`, `<task>/implement.md` and every file in `<task>/research/`. Read the project code yourself with `git grep -n` / the code tools; do not ask for it to be pasted.
-3. Round 1 reviews everything. Round 2 is **incremental**: read `<task>/reviews/design-review.r1.md` (the previous report) and `<task>/reviews/design-review-resolution.md`, then re-check only (a) every blocker of the previous round and (b) the sections listed after `Changed sections:` in the dispatch prompt. Say so in the report and do not repeat unchanged findings.
-4. Write the report to `<task>/reviews/design-review.md` (overwrite). That is the only file you may create or modify.
+Look for the `<!-- trellis-hook-injected -->` marker in your input above.
+
+1. The first line of your dispatch prompt is `Active task: <path>`; it may also carry `Round: 1`. If `Active task` is missing, run `python3 ./.trellis/scripts/task.py current --source` (or `python` on Windows); if still unknown, STOP and report.
+2. **If the `<!-- trellis-hook-injected -->` marker is present**: `<task>/prd.md`, `<task>/design.md`, and `<task>/implement.md` have already been auto-loaded for you above (only re-read a file if it is marked `[Trellis: not inlined ...]` or `[Trellis: truncated ...]`). Still read every file in `<task>/research/` and read the project code yourself with `git grep -n` / the code tools; do not ask for code to be pasted.
+   **If the marker is absent** (Codex / OMP / Pi, or hooks disabled): read `<task>/prd.md`, `<task>/design.md`, `<task>/implement.md` and every file in `<task>/research/` yourself, and read the project code with `git grep -n` / the code tools.
+3. Max 1 round: review everything in a single pass and write the report to `<task>/reviews/design-review.md` (overwrite). That is the only file you may create or modify.
 
 ## Review prompt
 

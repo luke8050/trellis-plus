@@ -169,7 +169,7 @@ AI 先看代码给出级别建议与理由，你在对话里选定后才继续�
 1.2 [L] 勘探，写 code-map（澄清与起草复用，不重复读代码）
 1.1 澄清：建议输入 /grill-me（没装可跳过），结论记入 prd.md 决策记录 → gate align
 1.6 [新会话] 起草 design + implement → gate lint-plan
-1.7 [L，新会话] 设计评审（≤ 2 轮）：先列问题与修改方案，你确认后才改 → gate design-review
+1.7 [L，新会话] 设计评审（最多 1 轮）：先列问题与修改方案，你确认后才改 → gate design-review
 1.3 配置上下文 → 1.4 task.py start（复查该级别的全部计划类门禁）
 2.1 实现 → 2.2 check → 2.4 单测门禁（唯一一次真跑 Maven）→ 2.5 OCR 分诊
 3.3 更新 spec → 3.4 提交（git hook 再查一遍）

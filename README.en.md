@@ -169,7 +169,7 @@ The spine of an L-tier task (the numbers are Trellis step ids, not an execution 
 1.2 [L] explore, write code-map (reused by clarification and drafting, no re-reading the code)
 1.1 clarify: type /grill-me if you have it (optional), record conclusions in prd.md → gate align
 1.6 [new session] draft design + implement → gate lint-plan
-1.7 [L, new session] design review (≤ 2 rounds): list problems and proposed fixes first, change nothing until you confirm → gate design-review
+1.7 [L, new session] design review (max 1 round): list problems and proposed fixes first, change nothing until you confirm → gate design-review
 1.3 configure context → 1.4 task.py start (re-runs all plan gates for the tier)
 2.1 implement → 2.2 check → 2.4 unit-test gate (the only real Maven run) → 2.5 OCR triage
 3.3 update the spec → 3.4 commit (the git hook checks once more)

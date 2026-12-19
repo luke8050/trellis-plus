@@ -4,5 +4,9 @@ const dir = process.argv[2]
 try {
   const mod = await import(dir + "/.opencode/plugins/inject-subagent-context.js")
   const hooks = await mod.default({ directory: dir })
-  console.log("LOAD OK  hooks=" + Object.keys(hooks).join(","))
+  const keys = Object.keys(hooks)
+  if (!keys.includes("tool.execute.before") || !keys.includes("experimental.chat.messages.transform")) {
+    throw new Error("missing expected hooks: " + keys.join(","))
+  }
+  console.log("LOAD OK  hooks=" + keys.join(","))
 } catch (e) { console.log("LOAD FAILED:", e.constructor.name + ":", e.message.split("\n")[0]); process.exitCode = 1 }
